@@ -25,3 +25,21 @@ test("score filters target scenario recommendation while confidence and risk use
   assert.equal(_catalogFilterHelpers.matchesScoreQuery(row, accepted, { scenario: true }), true);
   assert.equal(_catalogFilterHelpers.matchesScoreQuery(row, accepted, { scenario: false }), false);
 });
+
+test("scenario filters exclude files with missing measurements and retain genuine zeroes", () => {
+  const listing = { pricing: {}, property: {}, amenities: {}, lifecycle: {} };
+  const score = { scenario: {}, scores: {} };
+  for (const parameter of ["maxPrice", "maxPricePerMeter", "maxArea", "minRooms", "minYear"]) {
+    const url = new URL(`http://local/catalog?${parameter}=0`);
+    assert.equal(_catalogFilterHelpers.matchesListingQuery(listing, url), false, parameter);
+  }
+  for (const parameter of ["minScore", "maxScore", "minConfidence", "maxRisk"]) {
+    const url = new URL(`http://local/catalog?${parameter}=0`);
+    assert.equal(_catalogFilterHelpers.matchesScoreQuery(score, url, { scenario: true }), false, parameter);
+  }
+  const studio = { ...listing, property: { rooms: 0 } };
+  assert.equal(_catalogFilterHelpers.matchesListingQuery(studio, new URL("http://local/catalog?minRooms=0")), true);
+  const scored = { scenario: { recommendation: 0 }, scores: { confidence: 0, risk: 0 } };
+  assert.equal(_catalogFilterHelpers.matchesScoreQuery(scored,
+    new URL("http://local/catalog?maxScore=0&minConfidence=0&maxRisk=0"), { scenario: true }), true);
+});

@@ -1,3 +1,5 @@
+import { hasDealComponents } from "../../dashboard/src/scoringWorkshopModel.js";
+
 function round(value, digits = 2) {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
@@ -13,7 +15,9 @@ function average(values) {
 
 export function buildScoreDetail(document, token, fullListing = null) {
   const compactListing = document?.listings?.find((item) => item.token === token);
-  const listing = fullListing || compactListing;
+  const listing = fullListing && compactListing
+    ? { ...compactListing, ...fullListing, scores: { ...compactListing.scores, ...fullListing.scores } }
+    : (fullListing || compactListing);
   if (!listing) return null;
   const total = document.listings.length;
   return {
@@ -129,12 +133,15 @@ export function buildScoringAnalytics(document, report = {}) {
 }
 
 export function buildScoringWorkshop(document) {
-  const listings = document?.listings || [];
+  const listings = (document?.listings || []).filter((item) =>
+    typeof item?.token === "string" && item.token && Number.isFinite(item.scores?.recommendation)
+    && Number.isFinite(item.scores.confidence) && Number.isFinite(item.scores.risk));
   return {
     schemaVersion: "1.0.0",
     generatedAt: document?.generatedAt || "unknown",
     scoringVersion: document?.scoringVersion || "unknown",
     total: listings.length,
+    aggregateDealCount: listings.filter((item) => Number.isFinite(item.scores.dealValue) && !hasDealComponents(item.scores)).length,
     formula: {
       dealWeights: { modelValue: 45, nearbyValue: 40, localPosition: 15 },
       confidenceFloor: 55,

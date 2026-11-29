@@ -87,8 +87,9 @@ export async function fetchApartmentAreaListings(
   let hasNextPage = true;
   let pagesFetched = 0;
   let consecutiveStalls = 0;
+  let unidentifiedRows = false;
   let status = 0;
-  let stopReason = "source-exhausted";
+  let stopReason;
 
   while (
     listings.size < maximum &&
@@ -139,25 +140,28 @@ export async function fetchApartmentAreaListings(
       if (listings.size >= maximum) break;
     }
     consecutiveStalls = listings.size === before ? consecutiveStalls + 1 : 0;
-    hasNextPage = document.pagination?.has_next_page === true;
+    if (document.list_widgets.some((widget) => widget?.widget_type === "POST_ROW" &&
+        (typeof widget.data?.token !== "string" || !TOKEN.test(widget.data.token)))) {
+      unidentifiedRows = true;
+    }
+    hasNextPage = typeof document.pagination?.has_next_page === "boolean"
+      ? document.pagination.has_next_page : null;
     if (listings.size >= maximum) {
       stopReason = "target-reached";
       break;
     }
-    if (!hasNextPage) {
-      stopReason = "source-exhausted";
+    if (hasNextPage === false) {
+      stopReason = unidentifiedRows ? "unidentified-post-rows" : "source-exhausted";
       break;
     }
-    if (document.pagination?.data === undefined || document.pagination?.data === null) {
-      hasNextPage = false;
+    if (hasNextPage === null || document.pagination.data == null) {
       stopReason = "pagination-unavailable";
       break;
     }
     paginationData = document.pagination.data;
   }
 
-  if (listings.size < maximum && consecutiveStalls >= stallLimit) stopReason = "stalled";
-  else if (listings.size < maximum && pagesFetched >= pageLimit) stopReason = "max-pages";
+  if (!stopReason) stopReason = consecutiveStalls >= stallLimit ? "stalled" : "max-pages";
   return {
     listings: [...listings.values()],
     status,

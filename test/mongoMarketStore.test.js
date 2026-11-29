@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { MongoMarketStore } from "../src/storage/mongoMarketStore.js";
 import { Listing } from "../src/models/listing.js";
 import { ListingObservation } from "../src/models/listingObservation.js";
@@ -7,6 +10,45 @@ import { CrawlRun, ServiceState } from "../src/models/crawlState.js";
 import { toPublicMarketListing } from "../src/collector/publicListing.js";
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
+
+test("online ridge checkpoints transfer only changed fields and still save the full compatibility snapshot", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "owj-model-checkpoint-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "model.json");
+  let fields;
+  let active = { modelId: "current", version: "v1", generatedAt: new Date("2026-11-01"), artifact: {} };
+  let expected;
+  const model = {
+    findOne: () => ({ lean: () => active, select(projection) {
+      assert.deepEqual(projection, { modelId: 1, version: 1, generatedAt: 1 });
+      return { lean: () => active };
+    } }),
+    async updateOne(filter, update) {
+      expected = filter;
+      fields = update.$set;
+      active = { ...active, generatedAt: fields.generatedAt };
+      return { matchedCount: 1 };
+    },
+  };
+  const store = new MongoMarketStore({ model: file }, logger, { modelVersionModel: model });
+  const artifact = { locationModelVersion: "v1", updatedAt: new Date().toISOString(),
+    models: { "global:sale": { count: 2 }, "area:123": { count: 1 }, "area:456": { count: 1 } },
+    seenFingerprints: { "one:123": "time1", "two:456": "time2" } };
+  const changes = { modelKeys: ["global:sale", "area:456"], fingerprints: ["two:456"] };
+  await store.readModelState();
+  await store.saveModelState(artifact);
+  assert.deepEqual(fields.artifact, artifact);
+  const previousGenerationDate = fields.generatedAt;
+  await store.saveModelState(artifact, changes);
+  assert.deepEqual(expected, { modelId: "current", status: "active", generatedAt: previousGenerationDate });
+  assert.ok(fields.generatedAt > previousGenerationDate);
+  assert.deepEqual(fields, { generatedAt: active.generatedAt, dataset: { count: 2 }, metrics: { modelCount: 3 },
+    "artifact.updatedAt": artifact.updatedAt, "artifact.models.global:sale": { count: 2 },
+    "artifact.models.area:456": { count: 1 }, "artifact.seenFingerprints.two:456": "time2" });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), artifact);
+  active.modelId = "another-generation";
+  await assert.rejects(store.saveModelState(artifact, changes), { code: "online-model-conflict" });
+});
 
 function listing(now = "2026-10-26T00:00:00.000Z") {
   return toPublicMarketListing({
@@ -38,9 +80,11 @@ test("Mongo listing cache remains bounded and evicts the oldest cached listing",
 test("Mongo lifecycle reconciliation streams completed-area records independently of cache contents", async () => {
   const updates = [];
   const rows = [
-    { token: "missing-one", contentFingerprint: "a".repeat(64), pricing: { price: 1 }, lastSeenAt: "2026-11-20T00:00:00.000Z",
+    { token: "missing-one", subcategory: "buy-residential-apartment", contentFingerprint: "a".repeat(64), pricing: { price: 1 }, lastSeenAt: "2026-11-20T00:00:00.000Z",
       crawlPartition: { area: { id: 101 } }, lifecycle: { status: "active", consecutiveMisses: 0, lastDiscoveredAt: null } },
-    { token: "observed-one", contentFingerprint: "b".repeat(64), pricing: { price: 1 }, lastSeenAt: "2026-11-20T00:00:00.000Z",
+    { token: "rental", subcategory: "rent-residential-apartment", crawlPartition: { area: { id: 101 } } },
+    { token: "unknown", crawlPartition: { area: { id: 101 } } },
+    { token: "observed-one", subcategory: "buy-residential-apartment", contentFingerprint: "b".repeat(64), pricing: { price: 1 }, lastSeenAt: "2026-11-20T00:00:00.000Z",
       crawlPartition: { area: { id: 101 } }, lifecycle: { status: "active", consecutiveMisses: 0, lastDiscoveredAt: null } },
   ];
   const query = {
@@ -106,9 +150,11 @@ test("Mongo catalog score filters use the active model and attach matching score
   };
   const store = new MongoMarketStore({}, logger, {
     listingModel,
+    catalogExcludedListingTokens: ["fixture"],
     modelVersionModel: { findOne() { return activeChain; } },
     listingScoreModel: { find(filter) {
       assert.equal(filter.modelId, "active-model");
+      assert.deepEqual(filter.token, { $nin: ["fixture"] });
       assert.deepEqual(filter.recommendation, { $gte: 70 });
       assert.deepEqual(filter.risk, { $lte: 30 });
       return scoreChain;

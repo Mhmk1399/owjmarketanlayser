@@ -16,7 +16,7 @@ import {
   TEHRAN_FOCUS_AREAS,
 } from "./tehranAreas.js";
 import { withRetry } from "./retry.js";
-import { refreshDecision } from "./listingPolicy.js";
+import { refreshDecision, searchCompleted } from "./listingPolicy.js";
 import { planAdaptivePartitions, requestAwareListingBudget, RequestBudget } from "./crawlPlanning.js";
 import { cleanupOldDebugArtifacts } from "../storage/retention.js";
 import { approvedNeighborhoodRelation } from "../locations/neighborhoodRelations.js";
@@ -180,7 +180,7 @@ export class PublicCrawler {
           failedDetails: this.state.failed || 0,
           stopRequested: this.stopRequested,
         };
-        await this.persistState().catch((persistError) => {
+        if (!this.store.crawlQueue || this.durableCycle) await this.persistState().catch((persistError) => {
           this.logger.error("crawl.failure-state.persist", "Could not persist failed crawl state", {
             runId: this.state.runId,
             error: persistError.message,
@@ -506,11 +506,24 @@ export class PublicCrawler {
     });
   }
 
-  async discover(page, onDiscovered = async () => {}) {
+  async discover(page, onDiscovered = async () => []) {
     if (this.store.crawlQueue) return this.discoverDurably(page);
     const listings = new Map();
     const failedPartitions = [];
     const diagnostics = createSearchDiagnostics();
+    const confirmedTokens = new Set();
+    const verifyPartitionDetails = async (discovered, newlyDiscovered, diagnostic) => {
+      // Tokens shared by adjacent areas are processed once. An unresolved
+      // detail must disqualify every area whose search returned that token.
+      if (newlyDiscovered.length && !this.stopRequested) {
+        const verified = await onDiscovered(newlyDiscovered);
+        for (const token of verified ?? []) confirmedTokens.add(token);
+      }
+      diagnostic.detailsComplete = !this.stopRequested && discovered.every(({ token }) => confirmedTokens.has(token));
+      const complete = diagnostic.detailsComplete && searchCompleted(diagnostic.stopReason, discovered.length, diagnostic.target);
+      if (complete) this.state.areasCompleted += 1;
+      return complete;
+    };
     this.logger.info("crawl.area-queue.load", "Loading Divar Tehran area directory", {
       category: "buy-apartment",
       listingsPerArea: this.config.crawl.listingsPerArea,
@@ -687,7 +700,7 @@ export class PublicCrawler {
             maxIterations: this.config.crawl.maxSearchIterations,
             maxStalls: this.config.crawl.maxSearchStalls,
           });
-          partitionDiagnostic.stopReason = "html-complete";
+          partitionDiagnostic.stopReason = discovered.length >= limit ? "target-reached" : "html-partial";
         } catch (htmlError) {
           partitionDiagnostic.stopReason = "recovery-pending";
           partitionDiagnostic.htmlError = htmlError.message;
@@ -724,7 +737,6 @@ export class PublicCrawler {
       partitionDiagnostic.shortfall = Math.max(0, partition.limit - discovered.length);
       this.state.discovered = listings.size;
       this.state.queued += newlyDiscovered.length;
-      this.state.areasCompleted += 1;
       if (!priorityInjected) {
         this.planning.nextAreaOffset = basePartitions.length
           ? (this.planning.nextAreaOffset + 1) % basePartitions.length : 0;
@@ -747,13 +759,14 @@ export class PublicCrawler {
         priorityJob.discovered = discovered.length;
         priorityJob.status = "processing";
       }
-      if (newlyDiscovered.length && !this.stopRequested) await onDiscovered(newlyDiscovered);
+      const areaComplete = await verifyPartitionDetails(discovered, newlyDiscovered, partitionDiagnostic);
       if (priorityJob) {
         priorityJob.processed = this.state.processed - priorityStart.processed;
         priorityJob.successful = this.state.successful - priorityStart.successful;
         priorityJob.failed = this.state.failed - priorityStart.failed;
         priorityJob.newListings = this.state.newListings - priorityStart.newListings;
-        priorityJob.status = this.stopRequested ? "stopped" : "completed";
+        priorityJob.status = this.stopRequested ? "stopped" : areaComplete ? "completed" : "failed";
+        if (!this.stopRequested && !areaComplete) priorityJob.error = "Area search or detail coverage was incomplete";
         priorityJob.endedAt = new Date().toISOString();
         this.activePriorityAreaJob = null;
         this.logger.info("crawl.area-job.complete", "Prioritized area completed inside the full crawl", this.areaJobSnapshot(priorityJob));
@@ -789,13 +802,12 @@ export class PublicCrawler {
         item.partitionDiagnostic.uniqueQueued = listings.size - beforeCount;
         item.partitionDiagnostic.duplicateCount = result.listings.length - item.partitionDiagnostic.uniqueQueued;
         item.partitionDiagnostic.shortfall = Math.max(0, item.partition.limit - result.listings.length);
-        this.state.areasCompleted += 1;
         this.state.discovered = listings.size;
         this.state.queued += newlyDiscovered.length;
         this.logger.info("crawl.discovery.partition.recovered", "Deferred area discovery recovered", {
           area: item.partition.area, count: result.listings.length,
         });
-        if (newlyDiscovered.length && !this.stopRequested) await onDiscovered(newlyDiscovered);
+        await verifyPartitionDetails(result.listings, newlyDiscovered, item.partitionDiagnostic);
       } catch (error) {
         item.partitionDiagnostic.stopReason = "recovery-failed";
         item.partitionDiagnostic.finalError = error.message;
@@ -810,7 +822,13 @@ export class PublicCrawler {
     }
     diagnostics.endedAt = new Date().toISOString();
     diagnostics.totalUniqueTokens = listings.size;
-    return { listings: [...listings.values()], diagnostics };
+    const lifecycleAreaIds = new Set(diagnostics.partitions.map((partition) => partition.area.id));
+    for (const partition of diagnostics.partitions) {
+      if (partition.stopReason !== "source-exhausted" || !partition.detailsComplete) {
+        lifecycleAreaIds.delete(partition.area.id);
+      }
+    }
+    return { listings: [...listings.values()], diagnostics, lifecycleAreaIds: [...lifecycleAreaIds] };
   }
 
   async prepareDurableCycle() {
@@ -897,7 +915,7 @@ export class PublicCrawler {
               diagnostics, maxListings: limit,
               maxIterations: this.config.crawl.maxSearchIterations, maxStalls: this.config.crawl.maxSearchStalls,
             });
-            return { listings, stopReason: "html-complete" };
+            return { listings, stopReason: listings.length >= limit ? "target-reached" : "html-partial" };
           }
         },
         detail: (listing) => this.processListing(detailPage, listing, "durable"),
@@ -915,12 +933,13 @@ export class PublicCrawler {
       this.durableResult = result;
       return {
         listings: result.observedTokens.map((token) => ({ token })),
+        lifecycleAreaIds: result.lifecycleAreaIds,
         diagnostics: {
           queue: { source: "mongodb-durable", cycleId: cycle.cycleId, queuedAreaCount: result.jobs.length },
           partitions: result.jobs.map((job) => ({
             area: job.area, target: job.limit, discovered: job.candidates.length,
-            stopReason: result.lifecycleAreaIds.includes(job.area.id) ? "source-exhausted"
-              : job.status === "failed" ? "failed" : "partial-or-target-reached",
+            stopReason: job.stopReason || job.status,
+            detailsComplete: job.status === "completed" && job.candidates.every(item => !["failed", "pending"].includes(item.outcome)),
           })),
         },
       };
@@ -951,6 +970,9 @@ export class PublicCrawler {
         });
         if (!freshness.refresh) {
           await this.store.confirmListingSeen(discovered.token, this.state.runId);
+          // A recovered detail may already be committed while its model and
+          // queue checkpoint were interrupted. Ingest is fingerprint-idempotent.
+          if (workerId === "durable" && existing.quality?.outcome === "scoring-ready") await this.analytics.ingest(existing);
           this.state.skippedFresh += 1;
           this.state.successful += 1;
           this.logger.info("crawl.listing.skipped-fresh", "Recently refreshed listing detail was not requested again", {
@@ -1034,6 +1056,7 @@ export class PublicCrawler {
     if (!append) this.state.queued = listings.length;
     await this.persistState();
     let cursor = 0;
+    const verified = new Set();
     const recoveryQueue = [];
     const workerCount = Math.min(concurrency, listings.length);
     const runWorker = async (workerId) => {
@@ -1044,7 +1067,9 @@ export class PublicCrawler {
           cursor += 1;
           if (index >= listings.length) break;
           const result = await this.processListing(page, listings[index], workerId, { apiOnly });
-          if (!result.success && ![403, 429].includes(result.error?.status)) {
+          if (result.success) {
+            verified.add(listings[index].token);
+          } else if (![403, 429].includes(result.error?.status)) {
             recoveryQueue.push(listings[index]);
           }
         }
@@ -1066,6 +1091,7 @@ export class PublicCrawler {
           if (this.stopRequested) break;
           const result = await this.processListing(page, listing, "recovery", { recovery: true, apiOnly });
           if (result.success) {
+            verified.add(listing.token);
             this.state.recovered += 1;
             this.state.failed = Math.max(0, this.state.failed - 1);
           } else if (![403, 429].includes(result.error?.status)) recoveryQueue.push(listing);
@@ -1074,6 +1100,7 @@ export class PublicCrawler {
         await page?.close().catch(() => {});
       }
     }
+    return verified;
   }
 
   async runTargetedArea(area, job) {
@@ -1145,23 +1172,25 @@ export class PublicCrawler {
       }));
       this.state.discovered = listings.length;
       this.state.queued = listings.length;
-      this.state.areasCompleted = 1;
       job.discovered = listings.length;
       this.state.status = "processing";
       job.status = "processing";
       await this.processDetails(listings, { concurrency: 1, apiOnly: true });
       await this.store.flush();
-      const detailsComplete = this.state.processed === this.state.queued;
+      const detailsComplete = this.state.successful === this.state.queued && this.state.failed === 0;
+      const areaComplete = !this.stopRequested && detailsComplete && searchCompleted(result.stopReason, listings.length, limit);
+      this.state.areasCompleted = areaComplete ? 1 : 0;
       this.state.completeness = {
-        status: !this.stopRequested && detailsComplete && this.state.failed === 0 ? "complete" : "partial",
-        areaCoverage: 100,
+        status: areaComplete ? "complete" : "partial",
+        areaCoverage: areaComplete ? 100 : 0,
         detailCoverage: this.state.queued
           ? Number((this.state.successful / this.state.queued * 100).toFixed(2)) : 100,
         failedDetails: this.state.failed,
         stopRequested: this.stopRequested,
       };
       this.state.status = this.stopRequested ? "stopped" : "completed";
-      job.status = this.state.status;
+      job.status = this.stopRequested ? "stopped" : areaComplete ? "completed" : "failed";
+      if (!this.stopRequested && !areaComplete) job.error = "Area search or detail coverage was incomplete";
     } catch (error) {
       if (error.status === 429) {
         const cooldownMs = Math.max(15 * 60_000, error.retryAfterMs || 0);
@@ -1242,7 +1271,6 @@ export class PublicCrawler {
       areaOffset: previousState?.planning?.nextAreaOffset || 0,
       nextAreaOffset: previousState?.planning?.nextAreaOffset || 0,
     };
-    await this.persistState();
     this.logger.info("crawl.run.start", "Live public crawl started", {
       runId: this.state.runId,
       maxListings: this.config.crawl.maxListings,
@@ -1255,25 +1283,18 @@ export class PublicCrawler {
 
     try {
       if (this.store.crawlQueue) await this.prepareDurableCycle();
+      await this.persistState();
       await this.createContext();
       this.state.status = "discovering";
       await this.persistState();
       const searchPage = await this.context.newPage();
-      const { listings, diagnostics } = await this.discover(searchPage, async (newlyDiscovered) => {
-        // Persist usable records as each area is discovered. A long or
-        // interrupted crawl must not leave MongoDB empty until all Tehran
-        // areas have finished discovery.
-        await this.processDetails(newlyDiscovered, { append: true });
-      });
+      const { listings, diagnostics, lifecycleAreaIds } = await this.discover(searchPage,
+        (newlyDiscovered) => this.processDetails(newlyDiscovered, { append: true }));
       await searchPage.close();
-      const lifecycleEligibleAreaIds = diagnostics.partitions
-        .filter((partition) => partition.stopReason === "source-exhausted")
-        .map((partition) => partition.area?.id)
-        .filter(Number.isInteger);
       this.state.lifecycle = await this.store.reconcileLifecycle({
         runId: this.state.runId,
         observedTokens: listings.map((listing) => listing.token),
-        completedAreaIds: lifecycleEligibleAreaIds,
+        completedAreaIds: lifecycleAreaIds,
         removalThreshold: this.config.crawl.removalMissThreshold,
       });
       await this.store.flush();
@@ -1293,6 +1314,7 @@ export class PublicCrawler {
         failedDetails: this.state.failed,
         stopRequested: this.stopRequested,
       };
+      diagnostics.runId = this.state.runId;
       diagnostics.completeness = this.state.completeness;
 
       const analytics = {
@@ -1356,7 +1378,7 @@ export class PublicCrawler {
       this.state.partition = null;
       this.state.area = null;
       try {
-        await this.persistState();
+        if (!this.store.crawlQueue || this.durableCycle) await this.persistState();
       } finally {
         await this.publicPostRequest?.dispose().catch(() => {});
         await this.context?.close().catch(() => {});

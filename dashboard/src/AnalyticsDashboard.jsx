@@ -1,4 +1,6 @@
 "use client";
+import DynamicSelect from "./DynamicSelect.jsx";
+import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SortableTh } from "./tableTools.jsx";
@@ -93,7 +95,7 @@ const T = {
   white: "#17191f",
   green: "#14785f",
   greenBg: "#eaf7f0",
-  orange: "#a9661b",
+  orange: "#945819",
   orangeBg: "#fff5e8",
   red: "#b6404b",
   redBg: "#fff0f1",
@@ -110,7 +112,6 @@ const T = {
 
 /* Component-local styles: intentionally no global document/head injection. */
 const COMPONENT_CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap');
   .owj-dashboard,
   .owj-dashboard *,
   .owj-dashboard *::before,
@@ -176,7 +177,7 @@ const COMPONENT_CSS = `
     .owj-dashboard .owj-kpi-grid { gap:12px !important; margin-bottom:26px !important; }
     .owj-dashboard .owj-attention-grid { gap:12px !important; }
   }
-  @media (max-width:640px) {
+  @media (max-width:767px) {
     .owj-dashboard { font-size:13px !important; line-height:1.65 !important; }
     .owj-dashboard .owj-topbar { padding:12px 16px 9px !important; }
     .owj-dashboard .owj-brand-icon { width:38px !important; height:38px !important; border-radius:12px !important; }
@@ -214,9 +215,8 @@ const COMPONENT_CSS = `
     .owj-dashboard .owj-search-input { font-size:16px !important; }
     .owj-dashboard .owj-controls-result { align-self:flex-start; }
     .owj-dashboard .owj-mobile-sort { display:flex; align-items:center; gap:10px; margin:12px 0 18px; flex-wrap:wrap; font-size:12px; color:#60646e; }
-    .owj-dashboard .owj-mobile-sort label { flex:1; min-width:170px; display:flex; align-items:center; gap:9px; }
-    .owj-dashboard .owj-mobile-sort select { flex:1; min-width:0; border:1px solid #e2e3e9; border-radius:12px; background:#fff; color:#202127; min-height:44px; padding:8px 12px; outline:none; cursor:pointer; }
-    .owj-dashboard .owj-mobile-sort button { border:1px solid #e2e3e9; border-radius:12px; background:#fff; color:#66308d; padding:8px 13px; min-height:44px; cursor:pointer; white-space:nowrap; }
+    .owj-dashboard .owj-mobile-sort > div { flex:1; min-width:0; display:grid; gap:5px; }
+    .owj-dashboard .owj-mobile-sort > button { align-self:end; border:1px solid #e2e3e9; border-radius:12px; background:#fff; color:#66308d; padding:8px 13px; min-height:44px; cursor:pointer; white-space:nowrap; }
     /* The areas table becomes semantic, easy-to-scan cards on narrow screens. */
     .owj-dashboard .owj-area-table-wrap { border:0 !important; overflow:visible !important; }
     .owj-dashboard .owj-area-table, .owj-dashboard .owj-area-table tbody { display:block; width:100%; }
@@ -232,11 +232,15 @@ const COMPONENT_CSS = `
     .owj-dashboard .owj-reco-desktop-table { display:none !important; }
     .owj-dashboard .owj-mobile-recommendations { display:grid; gap:10px; margin-bottom:10px; }
     .owj-dashboard .owj-mobile-recommendations details { background:#fff; border:1px solid #e8e9ed; border-radius:15px; overflow:hidden; }
-    .owj-dashboard .owj-mobile-recommendations details[open] { border-color:#d8c8e4; box-shadow:0 3px 15px rgba(102,48,141,.05); }
+    .owj-dashboard .owj-mobile-recommendations details[open] { border-color:#a8cbbd; box-shadow:0 3px 14px #102e280d; }
     .owj-dashboard .owj-mobile-recommendations summary { list-style:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:15px 13px; cursor:pointer; }
     .owj-dashboard .owj-mobile-recommendations summary::-webkit-details-marker { display:none; }
     .owj-dashboard .owj-mobile-recommendations summary > span { display:flex; flex-direction:column; gap:4px; flex:1; min-width:0; }
-    .owj-dashboard .owj-mobile-recommendations summary strong { font-size:13px; color:#202127; line-height:1.65; }
+    .owj-dashboard .owj-mobile-recommendations summary strong { font-size:16px; color:#1b342c; line-height:1.65; }
+    .owj-dashboard .owj-mobile-recommendations .owj-card-price { color:#155344; font-size:15px; font-weight:750; }
+    .owj-dashboard .owj-mobile-recommendations summary::after { content:""; width:8px; height:8px; flex:none; border:solid #44645a; border-width:0 2px 2px 0; transform:rotate(45deg); }
+    .owj-dashboard .owj-mobile-recommendations details[open] > summary::after { transform:rotate(225deg); }
+    .owj-dashboard .owj-mobile-recommendations summary:focus-visible { outline:2px solid #17725d; outline-offset:-3px; }
     .owj-dashboard .owj-mobile-recommendations summary small { font-size:11px; color:#6b707b; overflow-wrap:anywhere; }
     .owj-dashboard .owj-mobile-score { flex:none; min-width:59px; padding:9px 7px; border-radius:12px; background:#f4eef8; text-align:center; color:#66308d; font-weight:800; font-size:18px; line-height:1.3; }
     .owj-dashboard .owj-mobile-score span { display:block; font-size:10px; color:#69616f; font-weight:500; margin-top:2px; }
@@ -244,8 +248,9 @@ const COMPONENT_CSS = `
     .owj-dashboard .owj-mobile-factor { display:flex; flex-direction:column; gap:8px; min-width:0; padding:11px; background:#fff; border:1px solid #ededf0; border-radius:12px; }
     .owj-dashboard .owj-mobile-factor > span:first-child { font-size:11px; color:#60646e; }
     .owj-dashboard .owj-mobile-evidence { grid-column:1/-1; display:flex; gap:8px; font-size:12px; color:#60646e; align-items:center; padding:8px 2px; flex-wrap:wrap; }
-    .owj-dashboard .owj-view-listing { grid-column:1/-1; display:flex; justify-content:center; align-items:center; background:#66308d; color:#fff; text-decoration:none; padding:12px; border-radius:12px; font-size:13px; font-weight:700; min-height:46px; }
-    .owj-dashboard .owj-view-listing:hover { background:#552676; }
+    .owj-dashboard .owj-view-listing { grid-column:1/-1; display:flex; justify-content:center; align-items:center; background:#17604e; color:#fff; text-decoration:none; padding:12px; border-radius:12px; font-size:13px; font-weight:700; min-height:46px; }
+    .owj-dashboard .owj-view-listing:hover { background:#104b3e; }
+    .owj-dashboard .owj-mobile-factor-grid > .owj-assignment, .owj-dashboard .owj-mobile-factor-grid > .owj-assignment-retry { grid-column:1/-1; }
     .owj-dashboard .owj-event-row { flex-wrap:wrap !important; align-items:center !important; padding:12px 8px !important; gap:7px 9px !important; border-bottom:1px solid #f0f0f3; }
     .owj-dashboard .owj-event-message { display:block; flex-basis:100% !important; white-space:normal !important; overflow:visible !important; font-size:12px !important; padding-right:17px; }
     .owj-dashboard .owj-event-time { order:2; margin-right:auto; font-family:inherit !important; }
@@ -1136,21 +1141,24 @@ function AreaCoverage({ data }) {
         </span>
       </div>
       <div className="owj-mobile-sort">
-        <label>
-          <span>ترتیب بر اساس</span>
-          <select
-            aria-label="مرتب‌سازی مناطق بر اساس"
+        <div>
+          <label htmlFor="area-sort">ترتیب بر اساس</label>
+          <DynamicSelect
+            id="area-sort"
+            label="مرتب‌سازی مناطق بر اساس"
             value={areaSort.key}
-            onChange={(event) => changeAreaSort(event.target.value)}
-          >
-            <option value="shortfall">کمبود</option>
-            <option value="name">منطقه</option>
-            <option value="discovered">یافت‌شده</option>
-            <option value="target">هدف</option>
-            <option value="duplicates">تکراری</option>
-            <option value="status">وضعیت</option>
-          </select>
-        </label>
+            onChange={changeAreaSort}
+            options={[
+              { value: "shortfall", label: "کمبود" },
+              { value: "name", label: "منطقه" },
+              { value: "discovered", label: "یافت‌شده" },
+              { value: "target", label: "هدف" },
+              { value: "duplicates", label: "تکراری" },
+              { value: "status", label: "وضعیت" },
+            ]}
+            compact
+          />
+        </div>
         <button
           type="button"
           onClick={() => changeAreaSort(areaSort.key)}
@@ -1249,7 +1257,7 @@ function AreaCoverage({ data }) {
                         style={{
                           fontSize: 11,
                           color: T.textMuted,
-                          fontFamily: "monospace",
+                          fontFamily: "var(--font-family)",
                           direction: "ltr",
                           textAlign: "right",
                         }}
@@ -1568,6 +1576,7 @@ function Recommendations({ data }) {
         return sort.direction === "asc" ? lv - rv : rv - lv;
       });
   }, [data.top, pipelineAvailable, query, remoteRows, sort]);
+  const assignments = useListingAssignments(rows.map(item => item.token));
 
   async function loadMore() {
     if (!pipelineAvailable || tableLoading || rows.length >= filteredTotal)
@@ -1749,24 +1758,23 @@ function Recommendations({ data }) {
         </span>
       </div>
       <div className="owj-mobile-sort">
-        <label>
-          <span>ترتیب بر اساس</span>
-          <select
-            aria-label="مرتب‌سازی آگهی‌ها بر اساس"
+        <div>
+          <label htmlFor="listing-score-sort">ترتیب بر اساس</label>
+          <DynamicSelect
+            id="listing-score-sort"
+            label="مرتب‌سازی آگهی‌ها بر اساس"
             value={sort.key}
-            onChange={(event) => changeSort(event.target.value)}
-          >
-            <option value="recommendation">امتیاز نهایی</option>
-            <option value="listing">عنوان آگهی</option>
-            {SCORE_FACTORS.map((factor) => (
-              <option key={factor.key} value={factor.key}>
-                {factor.label}
-              </option>
-            ))}
-            <option value="modelDiscountPct">تخفیف مدل</option>
-            <option value="nearbyDiscountPct">تخفیف نزدیک</option>
-          </select>
-        </label>
+            onChange={changeSort}
+            options={[
+              { value: "recommendation", label: "امتیاز نهایی" },
+              { value: "listing", label: "عنوان آگهی" },
+              ...SCORE_FACTORS.map(({ key, label }) => ({ value: key, label })),
+              { value: "modelDiscountPct", label: "تخفیف مدل" },
+              { value: "nearbyDiscountPct", label: "تخفیف نزدیک" },
+            ]}
+            compact
+          />
+        </div>
         <button
           type="button"
           onClick={() => changeSort(sort.key)}
@@ -1903,7 +1911,7 @@ function Recommendations({ data }) {
                         style={{
                           fontSize: 10,
                           color: T.textMuted,
-                          fontFamily: "monospace",
+                          fontFamily: "var(--font-family)",
                           direction: "ltr",
                           textAlign: "right",
                         }}
@@ -1914,6 +1922,7 @@ function Recommendations({ data }) {
                           "نامشخص"}
                       </small>
                     </a>
+                    <ListingAssignment token={item.token} assignments={assignments} />
                   </td>
                   <td style={tdStyle}>
                     <div
@@ -2014,11 +2023,8 @@ function Recommendations({ data }) {
                     {toPersianDigits(item.neighborhood || "منطقه نامشخص")} ·{" "}
                     {formatNumber(item.property?.area ?? item.area)} متر
                   </small>
-                  <small>
+                  <small className="owj-card-price">
                     {formatMoney(item.asking?.askingPrice ?? item.askingPrice)}
-                  </small>
-                  <small style={{ color: T.primary }}>
-                    برای دیدن جزئیات لمس کنید
                   </small>
                 </span>
                 <div
@@ -2070,6 +2076,7 @@ function Recommendations({ data }) {
                 >
                   مشاهده آگهی
                 </a>
+                <ListingAssignment token={item.token} assignments={assignments} />
               </div>
             </details>
           );
@@ -2185,7 +2192,7 @@ function EventStream({ events }) {
               style={{
                 fontSize: 11,
                 color: T.textMuted,
-                fontFamily: "monospace",
+                fontFamily: "var(--font-family)",
                 direction: "ltr",
                 whiteSpace: "nowrap",
               }}
@@ -2232,7 +2239,7 @@ function LoadingState() {
         className="owj-dashboard owj-state"
         style={{
           direction: "rtl",
-          fontFamily: "'Vazirmatn', Tahoma, sans-serif",
+          fontFamily: "var(--font-family)",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -2282,7 +2289,7 @@ function ErrorState({ error, retry }) {
         className="owj-dashboard owj-state"
         style={{
           direction: "rtl",
-          fontFamily: "'Vazirmatn', Tahoma, sans-serif",
+          fontFamily: "var(--font-family)",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -2406,14 +2413,13 @@ export default function AnalyticsDashboard({
   const areaCompletion = crawl.areasTotal
     ? (crawl.areasCompleted / crawl.areasTotal) * 100
     : 0;
-  const statusTone =
-    crawl.status === "completed"
-      ? "good"
-      : crawl.status === "failed"
-        ? "bad"
-        : "warn";
+  const runStatus = crawl.status === "completed" ? (crawl.completeness?.status || "finished") : crawl.status;
+  const statusTone = runStatus === "complete" ? "good" : runStatus === "failed" ? "bad" : "warn";
   const statusLabels = {
-    completed: "تکمیل‌شده",
+    complete: "تکمیل‌شده",
+    partial: "اجرای ناقص",
+    finished: "پایان‌یافته با پوشش نامشخص",
+    stopped: "متوقف‌شده",
     failed: "ناموفق",
     running: "در حال اجرا",
     pending: "در انتظار",
@@ -2426,7 +2432,7 @@ export default function AnalyticsDashboard({
       className="owj-dashboard"
       style={{
         direction: "rtl",
-        fontFamily: "'Vazirmatn', Tahoma, sans-serif",
+        fontFamily: "var(--font-family)",
         background: T.bgGradient,
         color: T.text,
         minHeight: "100vh",
@@ -2548,7 +2554,7 @@ export default function AnalyticsDashboard({
                   statusTone !== "good" ? "owjPulse 2s infinite" : "none",
               }}
             />
-            {statusLabels[crawl.status] || crawl.status}
+            {statusLabels[runStatus] || runStatus}
           </span>
           <span
             className="owj-meta-date"
@@ -2697,7 +2703,7 @@ export default function AnalyticsDashboard({
                 style={{
                   fontSize: 13,
                   fontWeight: 800,
-                  fontFamily: "monospace",
+                  fontFamily: "var(--font-family)",
                   color: T.primaryLight,
                   background: T.primaryBg,
                   padding: "3px 10px",
@@ -2925,7 +2931,7 @@ export default function AnalyticsDashboard({
               direction: "ltr",
               textAlign: "left",
               lineHeight: 1.6,
-              fontFamily: "monospace",
+              fontFamily: "var(--font-family)",
             }}
           >
             {JSON.stringify(data, null, 2)}

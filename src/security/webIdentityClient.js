@@ -45,15 +45,16 @@ export class WebIdentityClient {
     return Boolean(this.exchangeUrl && this.statusUrl && this.serviceToken);
   }
 
-  async request(url, body, requestId) {
+  async request(url, body, requestId, { timeoutMs = this.timeoutMs, allowedStatuses = [401, 403] } = {}) {
     if (!this.configured) {
       throw contractError("identity-provider-not-configured", "Web identity integration is not configured", 503);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
+        redirect: "error",
         signal: controller.signal,
         headers: {
           accept: "application/json",
@@ -66,11 +67,12 @@ export class WebIdentityClient {
       });
       const value = await response.json().catch(() => null);
       if (!response.ok) {
-        const status = response.status === 401 || response.status === 403 ? response.status : 502;
-        throw contractError(value?.error || "identity-provider-rejected",
+        const status = allowedStatuses.includes(response.status) ? response.status : 502;
+        const code = typeof value?.error === "string" ? value.error : value?.error?.code;
+        throw contractError(typeof code === "string" ? code : "identity-provider-rejected",
           value?.message || "Web identity provider rejected the request", status);
       }
-      return assertIdentityResponse(value);
+      return value;
     } catch (error) {
       if (error.name === "AbortError") {
         throw contractError("identity-provider-timeout", "Web identity provider timed out", 503);
@@ -82,16 +84,37 @@ export class WebIdentityClient {
     }
   }
 
-  exchange({ code, codeVerifier, redirectUri, state, requestId }) {
-    return this.request(this.exchangeUrl, {
+  async exchange({ code, codeVerifier, redirectUri, state, requestId }) {
+    return assertIdentityResponse(await this.request(this.exchangeUrl, {
       version: 1, code, codeVerifier, redirectUri, state,
-    }, requestId);
+    }, requestId));
   }
 
-  status({ subject, authorizationEstablishedAt, requestId }) {
-    return this.request(this.statusUrl, {
+  async status({ subject, authorizationEstablishedAt, requestId }) {
+    return assertIdentityResponse(await this.request(this.statusUrl, {
       version: 1, subject, authorizationEstablishedAt,
-    }, requestId);
+    }, requestId));
+  }
+
+  async listingAssignments({ subject, authorizationEstablishedAt, action, tokens, token, requestId }) {
+    const requested = new Set(action === "summary" ? tokens : [token]);
+    const value = await this.request(new URL("listing-assignments", this.exchangeUrl).href, {
+      version: 1, subject, authorizationEstablishedAt, action,
+      ...(action === "summary" ? { tokens } : { token }),
+    }, requestId, {
+      // Web confirms the source listing with the market API before saving.
+      timeoutMs: Math.max(this.timeoutMs, 8_000), allowedStatuses: [400, 401, 403, 404, 409, 413, 429, 503],
+    });
+    const invalid = () => contractError("invalid-assignment-response", "Web returned invalid listing assignments");
+    if (value?.version !== 1 || !Array.isArray(value.listings) || value.listings.length !== requested.size) throw invalid();
+    const listings = value.listings.map((row) => {
+      if (!requested.delete(row?.token) || typeof row.assignedToMe !== "boolean" || !Array.isArray(row.assignees)) throw invalid();
+      return { token: row.token, assignedToMe: row.assignedToMe, assignees: row.assignees.map((person) => {
+        if (typeof person?.name !== "string" || typeof person.isMe !== "boolean") throw invalid();
+        return { name: person.name, isMe: person.isMe };
+      }) };
+    });
+    return { version: 1, listings };
   }
 }
 

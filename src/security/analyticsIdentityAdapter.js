@@ -189,7 +189,8 @@ export class AnalyticsIdentityAdapter {
       }
     }
     if (!session.scopes.includes(requiredScope)) return { ok: false, status: 403, error: "forbidden" };
-    return { ok: true, principal: session.subject, scopes: session.scopes, session: this.publicSession(session) };
+    return { ok: true, principal: session.subject, scopes: session.scopes, session: this.publicSession(session),
+      authorizationEstablishedAt: new Date(session.createdAt).toISOString() };
   }
 
   async current(request, response, { redirectUri, requestId }) {

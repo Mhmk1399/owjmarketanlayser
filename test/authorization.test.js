@@ -38,6 +38,49 @@ test("privileged requests fail closed for missing, wrong, and under-scoped crede
   assert.equal(authorizeAnalyticsRequest(request("GET"), "/listings", {}).ok, true);
 });
 
+test("only the install manifest, favicon and versioned PNG files extend the public asset routes", () => {
+  for (const path of ["/market.webmanifest", "/favicon.ico", "/assets/owj-market-v1/icon-192.png"]) {
+    for (const method of ["GET", "HEAD"]) assert.equal(classifyAnalyticsRequest(method, path).audience, "public");
+    assert.equal(authorizeAnalyticsRequest(request("POST"), path, TOKENS).ok, false);
+  }
+  for (const path of ["/future.webmanifest", "/other.ico", "/assets/private/icon.png",
+    "/assets/owj-market-v1/notes.json", "/assets/owj-market-v1/more/icon.png", "/internal/v1/listings"]) {
+    assert.equal(authorizeAnalyticsRequest(request("GET"), path, TOKENS).ok, false);
+  }
+});
+
+test("install metadata and versioned icons are served with correct MIME and cache headers", async (t) => {
+  const server = createAnalyticsServer({
+    config: { paths: {}, security: TOKENS }, store: {}, analytics: {}, crawler: {},
+    logger: { info() {}, warn() {}, error() {} },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const manifest = await fetch(origin + "/market.webmanifest");
+  assert.equal(manifest.status, 200);
+  assert.match(manifest.headers.get("content-type"), /^application\/manifest\+json\b/);
+  assert.equal(manifest.headers.get("cache-control"), "no-cache");
+  const { icons } = await manifest.json();
+  assert.ok(icons.some((icon) => icon.sizes === "192x192"));
+  assert.ok(icons.some((icon) => icon.sizes === "512x512"));
+  for (const { src } of icons) {
+    const path = new URL(src, manifest.url);
+    assert.equal(path.origin, origin);
+    assert.match(path.pathname, /^\/assets\/owj-market-v1\/[A-Za-z0-9_-]+\.png$/);
+    const response = await fetch(path, { method: "HEAD" });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/png");
+    assert.match(response.headers.get("cache-control"), /immutable/);
+  }
+  const favicon = await fetch(origin + "/favicon.ico");
+  assert.equal(favicon.status, 200);
+  assert.equal(favicon.headers.get("content-type"), "image/x-icon");
+  assert.equal(favicon.headers.get("cache-control"), "no-cache");
+  assert.deepEqual([...new Uint8Array(await favicon.arrayBuffer()).slice(0, 4)], [0, 0, 1, 0]);
+  assert.equal((await fetch(origin + "/internal/v1/listings")).status, 401);
+});
+
 test("internal service authentication is separate from crawler and operator credentials", () => {
   const path = "/internal/v1/listings";
   assert.equal(authorizeAnalyticsRequest(request("GET", TOKENS.operatorToken), path, TOKENS).status, 401);
@@ -91,6 +134,28 @@ test("internal listing adapter accepts only the Web service credential", async (
   });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).total, 0);
+});
+
+test("listing photo lookup is service-only, bounded and returns just public image URLs", async t => {
+  const calls = [];
+  const server = createAnalyticsServer({
+    config: { paths: {}, security: TOKENS }, store: { async listingPhotos(tokens) {
+      calls.push(tokens);
+      return [{ token: "sample", images: [{ url: "https://s100.divarcdn.com/cover.webp", alt: "private" }], notes: "private" }];
+    } }, analytics: {}, crawler: {}, logger: { info() {}, warn() {}, error() {} },
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const send = (tokens, credential) => fetch(`http://127.0.0.1:${server.address().port}/internal/v1/listing-photos`, {
+    method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+    body: JSON.stringify({ tokens }),
+  });
+  assert.notEqual((await send(["sample"], TOKENS.consultantToken)).status, 200);
+  assert.equal((await send(Array(51).fill("sample"), TOKENS.webServiceToken)).status, 400);
+  const result = await send(["sample", "sample"], TOKENS.webServiceToken);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { listings: [{ token: "sample", images: [{ url: "https://s100.divarcdn.com/cover.webp" }] }] });
+  assert.deepEqual(calls, [["sample"]]);
 });
 
 test("internal valuation adapter returns only an existing precomputed valuation", async (t) => {

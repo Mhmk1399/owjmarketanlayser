@@ -1,0 +1,41 @@
+export const lifecycleLabels = {
+  active: "فعال",
+  "not-seen": "نیاز به بررسی (یک بار دیده نشده)",
+  "possibly-removed": "نیاز به بررسی (غیبت تکراری)",
+  removed: "حذف‌شده",
+};
+
+export const amenityLabels = {
+  elevator: "آسانسور",
+  parking: "پارکینگ",
+  storage: "انباری",
+  balcony: "بالکن",
+  rooftop: "روف‌گاردن",
+  lobby: "لابی",
+  doorman: "سرایدار",
+  security: "امنیت",
+  pool: "استخر",
+  sauna: "سونا",
+  gym: "باشگاه",
+  centralAntenna: "آنتن مرکزی",
+  airConditioning: "تهویه",
+  heating: "گرمایش",
+};
+
+const categoryLabels = new Map([
+  ["buy-residential-apartment", "خرید آپارتمان"],
+  ["buy-apartment", "خرید آپارتمان"],
+  ["rent-residential-apartment", "اجاره آپارتمان"],
+  ["buy-residential-villa", "خرید خانه و ویلا"],
+  ["rent-residential-villa", "اجاره خانه و ویلا"],
+  ["buy-residential-land", "خرید زمین و کلنگی"],
+  ["buy-commercial", "خرید ملک تجاری"],
+  ["rent-commercial", "اجاره ملک تجاری"],
+  ["buy-residential", "خرید ملک مسکونی"],
+  ["rent-residential", "اجاره ملک مسکونی"],
+  ["short-term-rent", "اجاره کوتاه‌مدت"],
+]);
+
+export function categoryLabel(value) {
+  return categoryLabels.get(value) ?? value;
+}

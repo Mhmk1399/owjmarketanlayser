@@ -132,6 +132,16 @@ auditable instead of silently mixing their data.
 
 Default address: `http://127.0.0.1:4567`.
 
+## Continuous crawling on Windows
+
+With the analyzer MongoDB configured in `.env`, run the following command from this repository to install and start the current-user background task.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\run-continuous-crawler.ps1 -Install
+```
+
+The standard durable crawler rotates through three Tehran neighborhoods per batch, processes up to 15 listings, and waits five minutes after a complete batch. It uses the configured source request limits and cooldowns. The task starts at sign-in and checks every two minutes whether the worker needs restarting. The computer needs to be awake and connected. Use Task Scheduler to inspect, disable, or stop **Owj Market Continuous Crawler**. For a foreground run, use `npm run start:crawler:continuous`.
+
 ## Docker: automatic unattended crawling
 
 The Compose project builds and runs only this `owj-market-analytics` directory. It starts a crawl automatically, schedules the next run after the configured interval, restarts after failures or Docker daemon restarts, and persists both data and logs on the host:

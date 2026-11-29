@@ -35,6 +35,8 @@ const ANALYST_OPERATIONS = [
   ["GET", /^\/listing\/[A-Za-z0-9_-]+$/],
 ];
 
+export const PUBLIC_DASHBOARD_FILE = /^\/(?:market\.webmanifest|favicon\.ico|assets\/(?:[A-Za-z0-9_.-]+|owj-market-v1\/[A-Za-z0-9_-]+\.png))$/;
+
 const PUBLIC_OPERATIONS = [
   ["GET", /^\/health$/],
   ["GET", /^\/ready$/],
@@ -46,7 +48,8 @@ const PUBLIC_OPERATIONS = [
   ["GET", /^\/listings$/],
   ["GET", /^\/listings\/[A-Za-z0-9_-]+$/],
   ["GET", /^\/schemas\/(?:public-listing|scoring-ready|scored-listings|buyer-match-request)$/],
-  ["GET", /^\/assets\/[A-Za-z0-9_.-]+$/],
+  ["GET", PUBLIC_DASHBOARD_FILE],
+  ["HEAD", PUBLIC_DASHBOARD_FILE],
 ];
 
 function matches(entries, method, pathname) {
@@ -55,6 +58,9 @@ function matches(entries, method, pathname) {
 
 export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {}) {
   if (pathname.startsWith("/internal/v1/")) return { audience: "service", role: "web-market-read" };
+  if (method === "POST" && (pathname === "/listing-assignments/summary" || pathname === "/listing-assignments/assign")) {
+    return { audience: "web-staff", role: "consultant", requiredScope: "analytics:read" };
+  }
   if (matches(ADMIN_MUTATIONS, method, pathname)) return { audience: "human", role: "administrator", requiredScope: "analytics:admin", forceFresh: true };
   if (matches(OPERATOR_MUTATIONS, method, pathname)) return { audience: "human", role: "administrator", requiredScope: "analytics:operate", forceFresh: true };
   if (matches(CONSULTANT_OPERATIONS, method, pathname)) return { audience: "human", role: "consultant", requiredScope: "analytics:read" };
@@ -101,6 +107,7 @@ export function authorizeAnalyticsRequest(request, pathname, security = {}) {
     accept: request.headers.accept,
   });
   if (classification.audience === "public") return { ok: true, classification, principal: "public" };
+  if (classification.audience === "web-staff") return { ok: false, status: 401, error: "session-required", classification };
 
   const token = bearerToken(request.headers.authorization);
   if (classification.audience === "service") {
@@ -124,6 +131,10 @@ export function authorizeAnalyticsRequest(request, pathname, security = {}) {
 
 export async function authorizeAnalyticsRequestWithIdentity(request, pathname, security = {}, identityAdapter = null, requestId = null) {
   const classification = classifyAnalyticsRequest(request.method, pathname, { accept: request.headers.accept });
+  if (classification.audience === "web-staff" && identityAdapter?.enabled) {
+    const result = await identityAdapter.authenticate(request, { requiredScope: classification.requiredScope, requestId });
+    return { ...result, classification };
+  }
   if (classification.audience !== "human") return authorizeAnalyticsRequest(request, pathname, security);
 
   const legacy = security.legacyHumanTokensEnabled !== false

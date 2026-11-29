@@ -1,9 +1,15 @@
-import { refreshDecision } from "./listingPolicy.js";
+import { refreshDecision, searchCompleted } from "./listingPolicy.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const stageFor = (candidate) => candidate?.work === "new-detail"
   ? { stage: "details", stagePriority: 200 }
   : { stage: "enrichment", stagePriority: 100 };
+
+export function completedAreaJob(job) {
+  return job.discoveryComplete && job.status === "completed" &&
+    searchCompleted(job.stopReason, job.candidates.length, job.limit) &&
+    job.candidates.every((item) => ["new-listing", "refreshed", "unchanged", "confirmed"].includes(item.outcome));
+}
 
 export function cycleProgress(jobs) {
   const candidates = jobs.flatMap((job) => job.candidates || []);
@@ -17,7 +23,7 @@ export function cycleProgress(jobs) {
   const rows = [...unique.values()];
   return {
     areasTotal: jobs.length,
-    areasCompleted: jobs.filter((job) => job.discoveryComplete).length,
+    areasCompleted: jobs.filter(completedAreaJob).length,
     discovered: rows.length, queued: rows.length,
     processed: rows.filter((item) => item.outcome !== "pending").length,
     successful: rows.filter((item) => !["pending", "failed"].includes(item.outcome)).length,
@@ -162,8 +168,7 @@ export async function runDurableCycle({
     progress: cycleProgress(jobs),
     pending: jobs.some((job) => ["queued", "running"].includes(job.status)),
     // A partial/failed detail pass is not reliable evidence of disappearance.
-    lifecycleAreaIds: jobs.filter((job) => job.status === "completed" && job.stopReason === "source-exhausted"
-      && !job.candidates.some((item) => ["failed", "pending"].includes(item.outcome)))
+    lifecycleAreaIds: jobs.filter((job) => job.stopReason === "source-exhausted" && completedAreaJob(job))
       .map((job) => job.area.id),
     observedTokens: [...new Set(jobs.flatMap((job) => (job.candidates || []).map((item) => item.token)))],
   };

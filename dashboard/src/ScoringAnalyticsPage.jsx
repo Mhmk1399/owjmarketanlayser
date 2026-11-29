@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import DynamicSelect from "./DynamicSelect.jsx";
 import { SortableTh, TableTools, useTableView } from "./tableTools.jsx";
 import {
   AppFooter,
@@ -41,7 +42,7 @@ const PAGE_CSS = `
     --oa-paper: #ffffff;
     --oa-ink: #1d2027;
     --oa-muted: #626a76;
-    --oa-faint: #737b85;
+    --oa-faint: var(--market-muted-on-light);
     --oa-border: #e9ebef;
     --oa-surface: #f6f7f9;
     --oa-primary: #66308d;
@@ -49,7 +50,7 @@ const PAGE_CSS = `
     color: var(--oa-ink);
     background: var(--oa-page);
     direction: rtl;
-    font-family: var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+    font-family: var(--font-family);
     font-size: 14px;
     line-height: 1.75;
     min-height: 100vh;
@@ -166,13 +167,13 @@ const PAGE_CSS = `
   .oa-histogram__bin { min-width: 0; flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; }
   .oa-histogram__count { color: #555e6b; font-size: 10px; font-weight: 750; line-height: 1.4; white-space: nowrap; }
   .oa-histogram__track { flex: 1; min-height: 0; width: 100%; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid #dde1e6; }
-  .oa-histogram__bar { display: block; width: min(100%, 46px); border-radius: 6px 6px 1px 1px; background: #8a659e; min-height: 2px; transition: opacity .2s; }
+  .oa-histogram__bar { display: block; height: var(--oa-share); width: min(100%, 46px); border-radius: 6px 6px 1px 1px; background: #8a659e; min-height: 2px; transition: opacity .2s; }
   .oa-histogram__bin:hover .oa-histogram__bar { opacity: .77; }
   .oa-histogram__label { color: var(--oa-muted); font-size: 10px; direction: ltr; unicode-bidi: plaintext; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .oa-quartiles { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 8px; margin-top: 13px; }
   .oa-quartile { min-width: 0; border: 1px solid #eff0f2; background: #f9fafb; border-radius: 11px; padding: 11px 5px; text-align: center; display: flex; flex-direction: column; gap: 3px; }
   .oa-quartile--median { border-color: #e9daef; background: #f7f2fa; }
-  .oa-quartile span { font-size: 10px; font-weight: 650; color: #737b85; }
+  .oa-quartile span { font-size: 10px; font-weight: 650; color: var(--market-muted-on-light); }
   .oa-quartile strong { color: #202127; font-size: clamp(13px, 1.4vw, 18px); font-weight: 850; overflow-wrap: anywhere; }
   .oa-quartile--median strong { color: #66308d; }
   .oa-bandlist { display: flex; flex-direction: column; gap: 11px; }
@@ -180,7 +181,7 @@ const PAGE_CSS = `
   .oa-band__top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 5px; }
   .oa-band__label { color: #30353d; font-size: 12px; font-weight: 750; }
   .oa-band__count { font-size: 12px; font-weight: 800; color: #30353d; white-space: nowrap; }
-  .oa-band__meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 10px; color: #727985; margin-bottom: 9px; }
+  .oa-band__meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 10px; color: var(--market-muted-on-light); margin-bottom: 9px; }
   .oa-band__range { direction: ltr; unicode-bidi: plaintext; }
   .oa-band__track { height: 5px; background: #e8ebef; overflow: hidden; border-radius: 99px; }
   .oa-band__fill { display: block; height: 100%; background: var(--band); border-radius: inherit; transition: width .5s ease; }
@@ -216,7 +217,7 @@ const PAGE_CSS = `
   .oa-dictionary__line strong { font-size: 12px; font-weight: 800; white-space: nowrap; }
   .oa-dictionary__track { background: #e9ecf0; border-radius: 99px; width: 100%; height: 5px; overflow: hidden; }
   .oa-dictionary__fill { background: #8d7e99; border-radius: inherit; height: 100%; display: block; }
-  .oa-empty { padding: 32px 20px; font-size: 12px; color: #727985; text-align: center; }
+  .oa-empty { padding: 32px 20px; font-size: 12px; color: var(--market-muted-on-light); text-align: center; }
 
   .oa-neighborhood-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 15px; flex-wrap: wrap; margin-bottom: 15px; }
   .oa-neighborhood-head .oa-panel__head { margin-bottom: 0; }
@@ -253,9 +254,9 @@ const PAGE_CSS = `
   .oa-json > summary { cursor: pointer; padding: 17px 20px; list-style: none; font-size: 12px; font-weight: 750; display: flex; align-items: center; justify-content: space-between; gap: 15px; }
   .oa-json > summary::-webkit-details-marker { display: none; }
   .oa-json > summary span { display: inline-flex; align-items: center; gap: 8px; }
-  .oa-json > summary small { color: #737b85; font-weight: 500; font-size: 11px; }
+  .oa-json > summary small { color: var(--market-muted-on-light); font-weight: 500; font-size: 11px; }
   .oa-json[open] > summary { border-bottom: 1px solid #e9ebef; }
-  .oa-json pre { direction: ltr; text-align: left; margin: 0; color: #454c56; background: #f8f9fa; max-height: 460px; overflow: auto; padding: 17px; font: 12px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .oa-json pre { direction: ltr; text-align: left; margin: 0; color: #454c56; background: #f8f9fa; max-height: 460px; overflow: auto; padding: 17px; font: 12px/1.7 var(--font-family); }
 
   @media (max-width: 1150px) {
     .oa-main { padding-inline: 22px; }
@@ -265,7 +266,7 @@ const PAGE_CSS = `
     .oa-panel--full { grid-column: 1 / -1; }
     .oa-coordinate { justify-content: center; }
   }
-  @media (max-width: 760px) {
+  @media (max-width: 767px) {
     .oa-main { padding: 16px 14px 58px; }
     .oa-hero { padding: 23px 20px; border-radius: 18px; grid-template-columns: minmax(0,1fr); gap: 18px; margin-bottom: 14px; }
     .oa-hero h1 { font-size: clamp(22px,5.3vw,28px); }
@@ -283,7 +284,12 @@ const PAGE_CSS = `
     .oa-panel__title { font-size: 17px; }
     .oa-panel__desc { font-size: 11px; }
     .oa-panel__head { margin-bottom: 15px; }
-    .oa-histogram { height: 194px; gap: 5px; padding: 13px 10px 11px; min-width: max(100%, 370px); }
+    .oa-histogram { height: auto; min-width: 0; display: grid; gap: 6px; padding: 12px; }
+    .oa-histogram__bin { display: grid; grid-template-columns: 4.2em minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+    .oa-histogram__label { grid-area: 1 / 1; color: #4f5662; font-size: 12px; text-align: right; }
+    .oa-histogram__track { grid-area: 1 / 2; align-items: center; justify-content: flex-start; height: 8px; border: 0; background: #efeaf2; border-radius: 4px; }
+    .oa-histogram__bar { height: 8px; width: var(--oa-share); border-radius: inherit; }
+    .oa-histogram__count { grid-area: 1 / 3; min-width: 2em; text-align: end; font-size: 12px; font-variant-numeric: tabular-nums; }
     .oa-quartiles { gap: 5px; }
     .oa-quartile { padding: 8px 3px; border-radius: 8px; }
     .oa-quartile span { font-size: 9px; }
@@ -295,10 +301,9 @@ const PAGE_CSS = `
     .oa-dictionaries { grid-template-columns: 1fr; }
     .oa-table-scroll { display: none; }
     .oa-mobile-sort { display: flex; gap: 9px; align-items: stretch; margin: 10px 0 14px; }
-    .oa-mobile-sort label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; background: #fff; border: 1px solid #e6e9ed; border-radius: 11px; padding: 0 10px; }
-    .oa-mobile-sort label span { font-size: 11px; color: #67707b; white-space: nowrap; }
-    .oa-mobile-sort select { flex: 1; color: #252933; background: none; border: none; outline: none; min-width: 0; height: 43px; font-size: 12px; }
-    .oa-mobile-sort button { background: #f7f4f9; color: #66308d; border: 1px solid #ece3f2; border-radius: 11px; padding: 0 12px; font-size: 12px; font-weight: 700; cursor: pointer; min-height: 43px; }
+    .oa-mobile-sort > div { flex: 1; min-width: 0; display: grid; gap: 5px; }
+    .oa-mobile-sort label { font-size: 11px; color: #67707b; }
+    .oa-mobile-sort > button { align-self: end; background: #f7f4f9; color: #66308d; border: 1px solid #ece3f2; border-radius: 11px; padding: 0 12px; font-size: 12px; font-weight: 700; cursor: pointer; min-height: 44px; }
     .oa-mobile-areas { display: grid; grid-template-columns: 1fr; gap: 10px; }
     .oa-area-card { border: 1px solid #ebedf0; background: #fff; border-radius: 13px; padding: 15px; }
     .oa-area-card__head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 13px; }
@@ -619,7 +624,7 @@ export default function ScoringAnalyticsPage() {
                       <div className="oa-histogram__track">
                         <i
                           className="oa-histogram__bar"
-                          style={{ height: `${heightPct}%` }}
+                          style={{ "--oa-share": `${heightPct}%` }}
                         />
                       </div>
                       <small className="oa-histogram__label">
@@ -879,22 +884,17 @@ export default function ScoringAnalyticsPage() {
               className="oa-mobile-sort"
               aria-label="مرتب‌سازی نتایج محله‌ها در موبایل"
             >
-              <label>
-                <span>مرتب‌سازی</span>
-                <select
-                  aria-label="انتخاب معیار مرتب‌سازی"
+              <div>
+                <label htmlFor="neighborhood-score-sort">مرتب‌سازی</label>
+                <DynamicSelect
+                  id="neighborhood-score-sort"
+                  label="انتخاب معیار مرتب‌سازی"
                   value={neighborhoodTable.sort.key}
-                  onChange={(event) =>
-                    neighborhoodTable.changeSort(event.target.value)
-                  }
-                >
-                  {NEIGHBORHOOD_COLUMNS.map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={neighborhoodTable.changeSort}
+                  options={NEIGHBORHOOD_COLUMNS.map(([value, label]) => ({ value, label }))}
+                  compact
+                />
+              </div>
               <button
                 type="button"
                 onClick={() =>

@@ -141,10 +141,24 @@ test("fresh confirmations are separate from fetched and changed listings", async
 
 test("area metrics deduplicate ads across neighboring search partitions", () => {
   const candidate = { token: "same-ad", outcome: "new-listing", changed: true };
-  const progress = cycleProgress([{ discoveryComplete: true, candidates: [candidate] }, { discoveryComplete: true, candidates: [candidate] }]);
+  const complete = { status: "completed", stopReason: "source-exhausted", discoveryComplete: true, candidates: [candidate] };
+  const progress = cycleProgress([complete, complete]);
   assert.equal(progress.discovered, 1);
   assert.equal(progress.newListings, 1);
   assert.equal(progress.areasCompleted, 2);
+});
+
+test("durable area coverage measures successful scoped work even when the token summaries are deduplicated", () => {
+  const finished = { status: "completed", discoveryComplete: true, stopReason: "target-reached", limit: 1,
+    candidates: [{ token: "shared", outcome: "unchanged" }] };
+  const partial = [
+    { ...finished, stopReason: "pagination-unavailable" },
+    { ...finished, stopReason: "source-exhausted", candidates: [{ token: "shared", outcome: "failed" }] },
+  ];
+  const progress = cycleProgress([finished, ...partial]);
+  assert.equal(progress.areasCompleted, 1);
+  assert.equal(progress.failed, 0);
+  for (const job of partial) assert.equal(publicAreaJob(job).status, "failed");
 });
 
 test("the same token discovered in two areas is fetched only once per cycle", async () => {
@@ -167,6 +181,50 @@ test("expired owners cannot overwrite checkpoints", async () => {
   await assert.rejects(queue.checkpoint({ jobId: "one" }, "expired-worker", { cursor: 9 }), /lease was lost/);
   assert.equal(received.leaseOwner, "expired-worker");
   assert.ok(received.leaseUntil.$gt instanceof Date);
+});
+
+test("expired discovery starts with a new manifest and retires only unfinished work", async () => {
+  const now = new Date("2026-11-29T10:00:00Z");
+  const old = { cycleId: "old-cycle", createdAt: new Date("2026-11-08T10:00:00Z") };
+  let created;
+  let seeded;
+  const session = {};
+  const read = (value) => ({ lean: async () => value });
+  const queue = new DurableCrawlQueue({ now: () => now, cycleModel: {
+    findOne: () => read(old),
+    db: { transaction: (operation) => operation(session) },
+    async updateOne(filter, update, options) {
+      assert.equal(options.session, session);
+      assert.equal(filter.cycleId, old.cycleId);
+      assert.deepEqual(filter.$and, [
+        { $or: [{ owner: null }, { leaseUntil: { $lte: now } }] },
+        { $or: [{ cooldownUntil: null }, { cooldownUntil: { $lte: now } }] },
+      ]);
+      assert.equal(update.$set.status, "superseded");
+      return { matchedCount: 1 };
+    },
+    async create(doc) { created = doc; return doc; },
+    findOneAndUpdate: () => read(created),
+  }, jobModel: {
+    async updateMany(filter, update, options) {
+      assert.equal(options.session, session);
+      assert.deepEqual(filter, { cycleId: old.cycleId, status: { $in: ["queued", "running"] } });
+      assert.equal(update.$set.errorCode, "stale-discovery");
+      assert.equal(update.$set.candidates, undefined);
+    },
+    async bulkWrite(operations) { seeded = operations; },
+  } });
+  const fresh = await queue.open({ partitions: [{ area: area(10), limit: 5 }], owner: "worker", nextAreaOffset: 11 });
+  assert.notEqual(fresh.cycleId, old.cycleId);
+  assert.equal(fresh.nextAreaOffset, 11);
+  assert.equal(seeded[0].updateOne.update.$setOnInsert.stage, "discovery");
+});
+
+test("a stale cycle protected by a lease or cooldown is left in place", async () => {
+  const queue = new DurableCrawlQueue({ now: () => new Date("2026-11-29"), jobModel: {},
+    cycleModel: { findOne: () => ({ lean: () => ({ cycleId: "old", createdAt: new Date("2026-11-01") }) }),
+      updateOne: () => ({ matchedCount: 0 }) } });
+  await assert.rejects(queue.open({ owner: "another-worker", partitions: [] }), { code: "crawl-cycle-unavailable" });
 });
 
 test("a database checkpoint failure cannot mark the following advertisement failed", async () => {

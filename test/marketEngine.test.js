@@ -17,6 +17,48 @@ class MemoryStore {
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
 
+test("a failed model checkpoint keeps its training sample for the next persist without training it twice", async () => {
+  const store = new MemoryStore();
+  const engine = new LiveMarketEngine({ store, logger });
+  await engine.init();
+  let changes;
+  const first = listing("test-first", 8_000_000_000, 35.7);
+  const second = listing("test-second", 9_000_000_000, 35.75);
+  store.saveModelState = async () => { throw new Error("write interrupted"); };
+  await assert.rejects(engine.ingest(first), /write interrupted/);
+  store.saveModelState = async (value, changed) => { store.model = value; changes = changed; };
+  await engine.ingest(second);
+  assert.equal(store.model.models["global:sale"].count, 2);
+  assert.deepEqual(changes.fingerprints, [`${first.token}:${first.contentFingerprint}`, `${second.token}:${second.contentFingerprint}`]);
+  await engine.ingest(first);
+  assert.equal(store.model.models["global:sale"].count, 2);
+});
+
+test("an optimistic-write collision reloads training results before replaying pending samples", async () => {
+  const store = new MemoryStore();
+  const original = new LiveMarketEngine({ store, logger });
+  await original.init();
+  const other = new LiveMarketEngine({ store, logger });
+  await other.init();
+  const theirs = listing("other-sample", 9_000_000_000, 35.74);
+  const ours = listing("our-sample", 8_000_000_000, 35.7);
+  await other.ingest(theirs);
+  const committed = store.model;
+  let concurrent = true;
+  store.saveModelState = async (state) => {
+    if (concurrent) {
+      concurrent = false;
+      throw Object.assign(new Error("generation changed"), { code: "online-model-conflict" });
+    }
+    store.model = state;
+  };
+  // Return an independent read, as the MongoDB adapter does.
+  store.readModelState = async () => structuredClone(committed);
+  await original.ingest(ours);
+  assert.equal(store.model.models["global:sale"].count, 2);
+  assert.equal(Object.keys(store.model.seenFingerprints).length, 2);
+});
+
 function listing(token, price, latitude, area = 100) {
   const now = new Date().toISOString();
   return {

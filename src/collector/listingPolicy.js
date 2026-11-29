@@ -1,5 +1,16 @@
 const HOUR = 3_600_000;
 
+export const apartmentSaleSubcategory = "buy-residential-apartment";
+
+export function searchCompleted(stopReason, count, target) {
+  return stopReason === "source-exhausted" || stopReason === "target-reached" ||
+    (stopReason === "html-complete" && target > 0 && count >= target);
+}
+
+export function inApartmentSaleSearch(listing) {
+  return (listing.subcategory ?? listing.crawlPartition?.expectedSubcategory) === apartmentSaleSubcategory;
+}
+
 export function classifyListingQuality(listing) {
   const reasons = [];
   if (listing?.subcategory !== "buy-residential-apartment") reasons.push("subcategory-out-of-scope");

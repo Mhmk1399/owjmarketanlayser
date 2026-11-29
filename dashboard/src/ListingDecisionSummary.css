@@ -29,7 +29,7 @@
 .listing-decision a:hover { text-decoration: underline; }
 .listing-decision__facts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 0;
   padding: 16px 0;
   border-block: 1px solid #e9ebee;

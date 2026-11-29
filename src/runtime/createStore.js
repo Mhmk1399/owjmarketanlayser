@@ -11,6 +11,7 @@ export async function createStore(logger, { reconcileCrawlerState = false, proce
     snapshotEvery: config.jsonSnapshotEvery,
     mongoUri: config.mongoUri,
     mongoDbName: config.mongoDbName,
+    catalogExcludedListingTokens: config.catalogExcludedListingTokens,
     mongoAutoIndex: config.mongoAutoIndex,
     mongoRetry: config.mongoRetry,
     reconcileCrawlerState,

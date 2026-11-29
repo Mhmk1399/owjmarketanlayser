@@ -1,0 +1,89 @@
+/* The popup is portaled to body, so it shares the same colors as its trigger. */
+body:has(.buyer-page) {
+  --select-scheme:dark; --select-surface:#16141f; --select-ink:#ede9f5;
+  --select-line:#595469; --select-muted:#c1bacd; --select-subtle:#211e2c;
+  --select-accent:#64ded2; --select-tint:#273c40; --select-ring:#84e6dc;
+}
+button.owj-select-trigger, dialog.owj-select-popup {
+  color-scheme: var(--select-scheme, light);
+  font-family: var(--font-family, Vazir, Tahoma, sans-serif);
+  color: var(--select-ink, #252833);
+  background: var(--select-surface, #fff);
+  border: 1px solid var(--select-line, #d7dce6);
+}
+button.owj-select-trigger {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 550;
+  line-height: 1.6;
+  text-align: start;
+  cursor: pointer;
+}
+.owj-select-trigger > span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.owj-select-trigger > i {
+  flex: none; width: 8px; height: 8px; margin: 0 3px 3px;
+  border: solid var(--select-muted, #62566b); border-width: 0 1.7px 1.7px 0;
+  transform: rotate(45deg);
+}
+.owj-select-trigger[aria-expanded="true"] > i {transform: rotate(225deg);margin-bottom: -3px;}
+button.owj-select-trigger:hover, button.owj-select-trigger[aria-expanded="true"] {border-color:var(--select-ring,#926aaa);}
+button.owj-select-trigger:disabled {opacity:.55;cursor:default;}
+button.owj-select-trigger:focus-visible, .owj-select-popup :is(button,input):focus-visible {
+  outline: 2px solid var(--select-ring,#784294);
+  outline-offset: 2px;
+}
+button.owj-select-compact {min-height:44px;padding:6px 10px;font-size:.875rem;}
+dialog.owj-select-popup {
+  box-sizing: border-box; position:fixed; inset:auto; z-index:3000; margin:0; padding:0;
+  min-width:0; max-width:none; border-radius:14px; box-shadow:0 10px 32px rgb(40 28 54 / 16%);
+  overflow:hidden; text-align:start;
+}
+dialog.owj-select-popup[open] {display:flex;flex-direction:column;}
+.owj-select-popup *, .owj-select-popup *::before {box-sizing:border-box;}
+.owj-select-popup .owj-select-heading {display:none;}
+.owj-select-popup input.owj-select-search {
+  flex:none; width:calc(100% - 16px); min-height:44px; margin:8px; padding:8px 12px;
+  font:inherit; font-size:16px; color:inherit; background:var(--select-subtle,#f8f8fb); border:1px solid var(--select-line,#d7dce6); border-radius:9px;
+}
+.owj-select-popup .owj-select-options {
+  flex:1 1 auto; min-height:0; padding:4px; overflow:auto; overscroll-behavior:contain; outline:none;
+}
+.owj-select-popup .owj-select-options:empty {flex:none;padding:0;}
+.owj-select-option {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; padding:8px 11px;
+  border-radius:8px; font-size:15px; line-height:1.6; overflow-wrap:anywhere; cursor:pointer;
+}
+.owj-select-option svg {flex:none;}
+.owj-select-option[aria-selected="true"] {font-weight:700;color:var(--select-accent,#66308d);}
+.owj-select-option:not([aria-disabled="true"]):hover, .owj-select-options:focus .owj-select-option[data-active] {background:var(--select-tint,#f3edf8);}
+.owj-select-options:focus-visible .owj-select-option[data-active] {outline:2px solid var(--select-ring,#926aaa);outline-offset:-2px;}
+.owj-select-option[aria-disabled="true"] {opacity:.5;cursor:default;}
+.owj-select-empty {margin:0;padding:12px 16px;color:var(--select-muted,#626774);font-size:14px;}
+.owj-select-popup .owj-select-actions {
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-top:1px solid var(--select-line,#e5e6ec);
+}
+.owj-select-popup button {min-height:44px;padding:6px 12px;border:0;border-radius:8px;background:var(--select-subtle,#f5f2f7);color:var(--select-accent,#552872);font:inherit;font-size:14px;font-weight:650;cursor:pointer;}
+.owj-select-actions button:last-child {background:var(--select-accent,#66308d);color:var(--select-surface,white);}
+.owj-select-actions button:disabled {opacity:.5;cursor:default;}
+@media (max-width:767px) {
+  dialog.owj-select-popup {
+    inset:0; width:100%; height:100%; height:100dvh; max-height:none;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border:0;border-radius:0;box-shadow:none;
+  }
+  .owj-select-popup .owj-select-heading {
+    flex:none; display:flex; align-items:center; justify-content:space-between;
+    gap:12px; min-height:62px; padding:8px 14px; border-bottom:1px solid var(--select-line,#e5e6ec);
+  }
+  .owj-select-heading button {display:grid;place-items:center;width:44px;}
+  .owj-select-option {min-height:48px;font-size:1rem;}
+}

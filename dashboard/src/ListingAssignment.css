@@ -1,0 +1,20 @@
+.owj-assignment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .8rem;
+  margin-block: .55rem;
+  text-align: start;
+  font-size: .82rem;
+  line-height: 1.65;
+}
+.owj-assignment .owj-assignment__people { flex: 1 1 12rem; margin: 0; white-space: normal; overflow-wrap: anywhere; color: #354957; font-size: inherit }
+.owj-assignment__people b { color: #1e3947 }
+.owj-assignment button, .owj-assignment .owj-assignment__link, .owj-assignment-retry {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  padding: .35rem .8rem; border: 1px solid #a9d6ca; border-radius: .6rem;
+  background: #eaf6f1; color: #13533e; font: inherit; font-weight: 650; text-decoration: none; cursor: pointer;
+}
+.owj-assignment button:focus-visible, .owj-assignment a:focus-visible, .owj-assignment-retry:focus-visible { outline: 2px solid #127056; outline-offset: 2px }
+.owj-assignment button:disabled { opacity: .65; cursor: wait }
+.owj-assignment [role=alert] { flex-basis: 100%; color: #8a2b28 }

@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import AuthGate from "./AuthGate.jsx";
 import "./typography.css";
 import "./styles.css";
+import "./mobileLayout.css";
+import { useMarketViewport } from "./useMarketViewport.js";
 
 const AnalyticsDashboard = lazy(() => import("./AnalyticsDashboard.jsx"));
 const ScoringAnalyticsPage = lazy(() => import("./ScoringAnalyticsPage.jsx"));
@@ -14,6 +16,7 @@ const DataQualityPage = lazy(() => import("./DataQualityPage.jsx"));
 const BuyerMatchingPage = lazy(() => import("./BuyerMatchingPage.jsx"));
 
 function AppRouter() {
+  useMarketViewport();
   const path = window.location.pathname.replace(/\/$/, "") || "/";
   if (path === "/score-analytics") return <ScoringAnalyticsPage />;
   if (path === "/score-workshop") return <ScoringWorkshopPage />;

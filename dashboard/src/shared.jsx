@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useAnalyticsSession } from "./AuthGate.jsx";
 
 /*
@@ -112,9 +113,6 @@ export const T = {
  * Component rules are prefixed so the header/footer do not style other pages.
  */
 const GLOBAL_CSS = `
-  @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap');
-
-  :root { --font-family: 'Vazirmatn', Tahoma, sans-serif; }
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
     background: ${T.bg};
@@ -393,6 +391,9 @@ export function injectGlobalCSS() {
 /* Icon: original name-to-SVG mapping preserved. */
 export function Icon({ name, size = 20 }) {
   const paths = {
+    menu: <path d="M3 6h18M3 12h18M3 18h18" />,
+    search: <><circle cx="10" cy="10" r="6.5" /><path d="m15 15 6 6" /></>,
+    sliders: <><path d="M5 3v8m0 4v6M12 3v2m0 4v12m7-18v12m0 4v2" /><path d="M2 13h6m1-6h6m1 10h6" /></>,
     activity: <path d="M3 12h4l2.3-7 4.4 14 2.3-7h5" />,
     alert: (
       <>
@@ -414,6 +415,7 @@ export function Icon({ name, size = 20 }) {
       </>
     ),
     check: <path d="m5 12 4 4L19 6" />,
+    photo: <><rect x="3" y="5" width="18" height="14" rx="3" /><circle cx="9" cy="10" r="1.5" /><path d="m7 17 4-4 2 2 3-4 4 5" /></>,
     close: <path d="M6 6l12 12M18 6 6 18" />,
     expand: (
       <>
@@ -486,14 +488,50 @@ export function Icon({ name, size = 20 }) {
 }
 
 const NAV_LINKS = [
-  { key: "listings", label: "آگهی‌ها", href: "/catalog" },
-  { key: "matching", label: "تطبیق تقاضا", href: "/buyer-matching" },
-  { key: "overview", label: "نمای کلی", href: "/" },
-  { key: "locations", label: "کاوش مناطق", href: "/explore/tehran" },
-  { key: "analytics", label: "تحلیل امتیاز", href: "/score-analytics" },
-  { key: "workshop", label: "کارگاه امتیاز", href: "/score-workshop" },
-  { key: "quality", label: "کیفیت داده", href: "/data-quality" },
+  { key: "listings", label: "آگهی‌ها", href: "/catalog", icon: "building" },
+  { key: "matching", label: "تطبیق تقاضا", href: "/buyer-matching", icon: "search" },
+  { key: "overview", label: "نمای کلی", href: "/", icon: "activity" },
+  { key: "locations", label: "کاوش مناطق", href: "/explore/tehran", icon: "location" },
+  { key: "analytics", label: "تحلیل امتیاز", href: "/score-analytics", icon: "trend" },
+  { key: "workshop", label: "کارگاه امتیاز", href: "/score-workshop", icon: "sliders" },
+  { key: "quality", label: "کیفیت داده", href: "/data-quality", icon: "database" },
 ];
+
+function MobileNavigation({ activeKey }) {
+  const menu = useRef(null);
+  const title = useId();
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const closeOnDesktop = () => { if (!media.matches && menu.current?.open) menu.current.close(); };
+    media.addEventListener("change", closeOnDesktop);
+    return () => media.removeEventListener("change", closeOnDesktop);
+  }, []);
+  const linkTo = link => (
+    <a key={link.key} href={link.href} aria-current={link.key === activeKey ? "page" : undefined}>
+      <Icon name={link.icon} size={19} /><span>{link.label}</span>
+    </a>
+  );
+  return createPortal(<>
+    <nav className="market-dock" aria-label="ناوبری اصلی موبایل">
+      <div className="market-dock__items">
+        {NAV_LINKS.slice(0, 3).map(linkTo)}
+        <button type="button" aria-haspopup="dialog" aria-controls={title + "-menu"}
+          data-current={NAV_LINKS.slice(3).some(link => link.key === activeKey) || undefined}
+          onClick={() => menu.current.showModal()}>
+          <Icon name="menu" size={19} /><span>بیشتر</span>
+        </button>
+      </div>
+    </nav>
+    <dialog id={title + "-menu"} ref={menu} className="market-menu" aria-labelledby={title}>
+      <div className="market-menu__body">
+        <header><h2 id={title}>بخش‌های بیشتر</h2>
+          <button type="button" autoFocus aria-label="بستن منو" onClick={() => menu.current.close()}><Icon name="close" /></button>
+        </header>
+        <nav aria-label="بخش‌های بیشتر">{NAV_LINKS.slice(3).map(linkTo)}</nav>
+      </div>
+    </dialog>
+  </>, document.body);
+}
 
 export function AppNavigation({ active, className = "" }) {
   useEffect(() => {
@@ -519,12 +557,12 @@ export function AppNavigation({ active, className = "" }) {
   );
 
   return (
-    <nav className={`owj-app-header__nav ${className}`.trim()} aria-label="ناوبری اصلی">
+    <><nav className={`owj-app-header__nav ${className}`.trim()} aria-label="ناوبری اصلی">
       {renderLink(NAV_LINKS[0])}
       <div className="owj-app-header__nav-scroll">
         {NAV_LINKS.slice(1).map(renderLink)}
       </div>
-    </nav>
+    </nav><MobileNavigation activeKey={activeKey} /></>
   );
 }
 

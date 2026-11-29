@@ -1,13 +1,8 @@
 import { Icon, formatMoney, formatNumber } from "./shared.jsx";
 import { getComparablePrice, getListingHighlights } from "./decisionSummary.js";
+import { lifecycleLabels } from "./listingLabels.js";
 import "./ListingDecisionSummary.css";
 
-const statuses = {
-  active: "فعال",
-  "not-seen": "دیده‌نشده",
-  "possibly-removed": "احتمال حذف",
-  removed: "حذف‌شده",
-};
 const dateFormat = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -60,11 +55,15 @@ export default function ListingDecisionSummary({
         </div>
         <div>
           <dt>وضعیت آگهی</dt>
-          <dd>{statuses[listing.lifecycle?.status] || "نامشخص"}</dd>
+          <dd>{lifecycleLabels[listing.lifecycle?.status] || "نامشخص"}</dd>
         </div>
         <div>
           <dt>آخرین مشاهده آگهی</dt>
           <dd>{formatDate(listing.lastSeenAt)}</dd>
+        </div>
+        <div>
+          <dt>آخرین بررسی جزئیات و قیمت</dt>
+          <dd>{formatDate(listing.lifecycle?.detailFetchedAt)}</dd>
         </div>
       </dl>
 

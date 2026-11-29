@@ -7,7 +7,7 @@ import { ScoringScenario } from "../models/scoringScenario.js";
 import { DriftMetric, ListingScore, ModelVersion, TrainingRun } from "../models/scoringState.js";
 import { BuyerRequirement } from "../models/buyerRequirement.js";
 import { JsonMarketStore } from "./jsonStore.js";
-import { nextLifecycleStatus } from "../collector/listingPolicy.js";
+import { apartmentSaleSubcategory, inApartmentSaleSearch, nextLifecycleStatus } from "../collector/listingPolicy.js";
 import { withMongoRetry } from "./mongoRetry.js";
 import { persistScoringGeneration, promoteModel, rollbackModel } from "../scoring/modelRegistry.js";
 import { normalizeListingPage } from "./listingPagination.js";
@@ -15,6 +15,7 @@ import { DurableCrawlQueue } from "../collector/durableCrawlQueue.js";
 import { ListingActivity } from "../models/listingActivity.js";
 import { listingActivities, lifecycleActivities, possiblePropertyLink } from "../collector/listingHistory.js";
 import { ListingPropertyLink } from "../models/listingPropertyLink.js";
+import { cleanListings } from "../scoring/cleanListings.js";
 import { buildMarketMetricsPipeline, normalizeMarketMetrics } from "./marketMetrics.js";
 import {
   buildBuyerMongoFilter,
@@ -41,6 +42,7 @@ export class MongoMarketStore extends JsonMarketStore {
     mongoAutoIndex = false,
     reconcileCrawlerState = true,
     listingCacheLimit = 5_000,
+    catalogExcludedListingTokens = [],
     processRole = "api",
     activityModel = ListingActivity,
     propertyLinkModel = ListingPropertyLink,
@@ -63,6 +65,8 @@ export class MongoMarketStore extends JsonMarketStore {
     this.reconcileCrawlerState = reconcileCrawlerState;
     this.listingCacheLimit = Math.max(0, Math.floor(listingCacheLimit));
     this.processRole = processRole;
+    // Only catalog reads apply this scope. Direct links and saved listings stay resolvable.
+    this.catalogTokenFilter = catalogExcludedListingTokens.length ? { token: { $nin: catalogExcludedListingTokens } } : {};
     this.totalListingCount = 0;
     this.mongo = null;
     this.crawlQueue = new DurableCrawlQueue();
@@ -162,6 +166,9 @@ export class MongoMarketStore extends JsonMarketStore {
   async reconcileInterruptedRun() {
     const document = await this.serviceStateModel.findOne({ key: "crawler" }).lean();
     if (!document || !["starting", "discovering", "processing"].includes(document.crawl?.status)) return null;
+    if (document.crawl.runId && await this.crawlQueue?.cycles?.exists({
+      cycleId: document.crawl.runId, status: "active", owner: { $ne: null }, leaseUntil: { $gt: new Date() },
+    })) return null;
     const now = new Date().toISOString();
     const { _id, key, ...stored } = plain(document);
     const state = {
@@ -191,9 +198,10 @@ export class MongoMarketStore extends JsonMarketStore {
   async queryListings({ offset, limit, districts = [], city, area, category, transactionType, advertiserType, query, readiness, status,
     minPrice, maxPrice, minPricePerMeter, maxPricePerMeter, minArea, maxArea, minRooms, maxRooms, minYear,
     amenities = [], minScore, maxScore, minConfidence, maxRisk, scoreBand, seenAfter,
-    minLatitude, maxLatitude, minLongitude, maxLongitude, sort = "newest", queryMaxTimeMs = 2_000 } = {}) {
+    minLatitude, maxLatitude, minLongitude, maxLongitude, sort = "newest", queryMaxTimeMs = 2_000,
+    rankedTokens } = {}) {
     ({ offset, limit } = normalizeListingPage({ offset, limit }));
-    const filters = [];
+    const filters = this.catalogTokenFilter.token ? [this.catalogTokenFilter] : [];
     const selectedDistricts = [...new Set((districts || []).filter(Boolean))].slice(0, 30);
     if (selectedDistricts.length) filters.push({ $or: [
       { district: { $in: selectedDistricts } },
@@ -242,12 +250,12 @@ export class MongoMarketStore extends JsonMarketStore {
     const hasScoreFilter = [minScore, maxScore, minConfidence, maxRisk]
       .some(Number.isFinite) || (scoreBand && scoreBand !== "all");
     let scoreByToken = new Map();
-    if (hasScoreFilter) {
+    if (!rankedTokens && hasScoreFilter) {
       const active = await this.mongoOperation("catalog-score.active-model", () =>
         this.modelVersionModel.findOne({ kind: "batch-price", status: "active" })
           .select({ modelId: 1 }).lean());
       if (!active) return { total: 0, listings: [] };
-      const scoreFilter = { modelId: active.modelId };
+      const scoreFilter = { modelId: active.modelId, ...this.catalogTokenFilter };
       const recommendation = {};
       if (Number.isFinite(minScore)) recommendation.$gte = minScore;
       if (Number.isFinite(maxScore)) recommendation.$lte = maxScore;
@@ -278,6 +286,29 @@ export class MongoMarketStore extends JsonMarketStore {
       media: 1, coordinates: 1, publication: 1, quality: 1, lifecycle: 1,
       firstSeenAt: 1, lastSeenAt: 1,
     };
+    if (rankedTokens) {
+      // Scores already passed the selected scenario's thresholds. Match listing
+      // criteria in Mongo, then paginate in scenario order across all batches.
+      const page = [];
+      let total = 0;
+      for (let start = 0; start < rankedTokens.length; start += 1000) {
+        const batch = rankedTokens.slice(start, start + 1000);
+        const matches = await this.mongoOperation("scenario.match-tokens", () =>
+          this.listingModel.find({ ...filter, token: { $in: batch } }, { _id: 0, token: 1 })
+            .maxTimeMS(queryMaxTimeMs).lean());
+        const selected = new Set(matches.map(({ token }) => token));
+        for (const token of batch) {
+          if (!selected.has(token)) continue;
+          if (total >= offset && page.length < limit) page.push(token);
+          total++;
+        }
+      }
+      if (!page.length) return { total, listings: [] };
+      const documents = await this.mongoOperation("scenario.listings", () =>
+        this.listingModel.find({ ...filter, token: { $in: page } }, projection).maxTimeMS(queryMaxTimeMs).lean());
+      const byToken = new Map(documents.map((item) => [item.token, plain(item)]));
+      return { total, listings: page.filter((token) => byToken.has(token)).map((token) => byToken.get(token)) };
+    }
     const [total, documents] = await this.mongoOperation("listings.query", () => Promise.all([
       this.listingModel.countDocuments(filter).maxTimeMS(queryMaxTimeMs),
       this.listingModel.find(filter, projection).sort(sortBy).skip(offset).limit(limit).maxTimeMS(queryMaxTimeMs).lean(),
@@ -289,10 +320,14 @@ export class MongoMarketStore extends JsonMarketStore {
   }
 
   async listingFacets() {
+    const scope = this.catalogTokenFilter;
     const [districts, categories, bounds] = await this.mongoOperation("listings.facets", () => Promise.all([
-      this.listingModel.distinct("neighborhood", { neighborhood: { $nin: [null, ""] } }),
-      this.listingModel.distinct("subcategory", { subcategory: { $nin: [null, ""] } }),
-      this.listingModel.aggregate([{ $group: { _id: null, minPrice: { $min: "$pricing.price" }, maxPrice: { $max: "$pricing.price" }, minArea: { $min: "$property.area" }, maxArea: { $max: "$property.area" } } }]),
+      this.listingModel.distinct("neighborhood", { ...scope, neighborhood: { $nin: [null, ""] } }),
+      this.listingModel.distinct("subcategory", { ...scope, subcategory: { $nin: [null, ""] } }),
+      this.listingModel.aggregate([
+        ...(scope.token ? [{ $match: scope }] : []),
+        { $group: { _id: null, minPrice: { $min: "$pricing.price" }, maxPrice: { $max: "$pricing.price" }, minArea: { $min: "$property.area" }, maxArea: { $max: "$property.area" } } },
+      ]),
     ]));
     return { districts: districts.sort(), categories: categories.sort(), bounds: bounds[0] || {} };
   }
@@ -333,6 +368,12 @@ export class MongoMarketStore extends JsonMarketStore {
       if (this.marketMetricsCache?.promise === promise) this.marketMetricsCache = null;
       throw error;
     }
+  }
+
+  async listingPhotos(tokens) {
+    return this.mongoOperation("listings.photos", () => this.listingModel.find(
+      { token: { $in: tokens } }, { _id: 0, token: 1, images: { $slice: 4 } },
+    ).limit(tokens.length).maxTimeMS(1000).lean());
   }
 
   async publicListing(token, { queryMaxTimeMs = 2_000 } = {}) {
@@ -566,16 +607,20 @@ export class MongoMarketStore extends JsonMarketStore {
     const observed = new Set(observedTokens);
     const completed = new Set([...completedAreaIds].map(Number));
     const summary = { active: 0, notSeen: 0, possiblyRemoved: 0, removed: 0 };
+    const scope = {
+      "crawlPartition.area.id": { $in: [...completed] },
+      $or: [{ subcategory: apartmentSaleSubcategory }, { subcategory: null, "crawlPartition.expectedSubcategory": apartmentSaleSubcategory }],
+    };
     const cachedOrStreamed = async function* (store) {
       const query = store.listingModel.find({
-        "crawlPartition.area.id": { $in: [...completed] },
+        ...scope,
         "lifecycle.lastReconciledCycleId": { $ne: runId },
         "lifecycle.lastConfirmedRunId": { $ne: runId },
       });
       if (typeof query?.select === "function" && typeof query?.lean === "function") {
         const cursor = query.select({
           _id: 0, token: 1, contentFingerprint: 1, pricing: 1, lifecycle: 1,
-          lastSeenAt: 1, "crawlPartition.area.id": 1,
+          lastSeenAt: 1, subcategory: 1, "crawlPartition.area.id": 1, "crawlPartition.expectedSubcategory": 1,
         }).lean().cursor({ batchSize: 500 });
         for await (const listing of cursor) yield plain(listing);
         return;
@@ -585,7 +630,8 @@ export class MongoMarketStore extends JsonMarketStore {
     for await (const listing of cachedOrStreamed(this)) {
       const token = listing.token;
       const areaId = Number(listing.crawlPartition?.area?.id);
-      if (!completed.has(areaId) || observed.has(token) || listing.lifecycle?.lastReconciledCycleId === runId) continue;
+      if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) ||
+          listing.lifecycle?.lastReconciledCycleId === runId || listing.lifecycle?.lastConfirmedRunId === runId) continue;
       const misses = (listing.lifecycle?.consecutiveMisses || 0) + 1;
       const status = nextLifecycleStatus(misses, removalThreshold);
       const merged = { ...listing, lifecycle: {
@@ -597,7 +643,7 @@ export class MongoMarketStore extends JsonMarketStore {
       let matched = false;
       const persist = async (session = null) => {
         const result = await this.listingModel.updateOne({
-          token, "lifecycle.lastReconciledCycleId": { $ne: runId },
+          token, ...scope, "lifecycle.lastReconciledCycleId": { $ne: runId },
           "lifecycle.lastConfirmedRunId": { $ne: runId },
           "lifecycle.consecutiveMisses": listing.lifecycle?.consecutiveMisses || 0,
           "lifecycle.lastDiscoveredAt": listing.lifecycle?.lastDiscoveredAt || null,
@@ -668,42 +714,63 @@ export class MongoMarketStore extends JsonMarketStore {
     return documents.map(({ _id, ...document }) => plain(document));
   }
 
-  async readModelState() {
+  async readModelState({ authoritativeOnly = false } = {}) {
     const active = await this.mongoOperation(
       "online-model.read",
       () => this.modelVersionModel.findOne({ kind: "online-ridge", status: "active" }).lean(),
     );
-    return active?.artifact || super.readModelState();
+    this.onlineModelId = active?.modelId ?? null;
+    this.onlineModelDate = active?.generatedAt ?? null;
+    this.onlineModelCellSize = active?.artifact?.spatialCellSizeMeters;
+    return active?.artifact || (authoritativeOnly ? null : super.readModelState());
   }
 
-  async saveModelState(value) {
+  async saveModelState(value, changes = null) {
     const version = value.locationModelVersion || "online-ridge-unknown";
+    const conflict = () => Object.assign(new Error("The active online model changed during persistence"), { code: "online-model-conflict" });
     await this.mongoOperation("online-model.save", async () => {
-      const active = await this.modelVersionModel.findOne({ kind: "online-ridge", status: "active" }).lean();
+      const active = await this.modelVersionModel.findOne({ kind: "online-ridge", status: "active" })
+        .select({ modelId: 1, version: 1, generatedAt: 1 }).lean();
+      if ((active?.modelId ?? null) !== (this.onlineModelId ?? null)
+        || Number(active?.generatedAt ?? 0) !== Number(this.onlineModelDate ?? 0)) throw conflict();
+      if (changes && active && (active.version !== version || this.onlineModelCellSize !== value.spatialCellSizeMeters)) throw conflict();
+      const generatedAt = new Date(Math.max(Date.parse(value.updatedAt) || Date.now(), Number(this.onlineModelDate || 0) + 1));
+      const expected = { modelId: active?.modelId, status: "active", generatedAt: this.onlineModelDate };
       if (active?.version === version) {
-        await this.modelVersionModel.updateOne(
-          { modelId: active.modelId },
-          { $set: {
-            generatedAt: value.updatedAt || new Date(),
-            dataset: { count: value.models?.["global:sale"]?.count || 0 },
-            metrics: { modelCount: Object.keys(value.models || {}).length },
-            artifact: value,
-          } },
+        const fields = {
+          generatedAt,
+          dataset: { count: value.models?.["global:sale"]?.count || 0 },
+          metrics: { modelCount: Object.keys(value.models || {}).length },
+        };
+        const safePath = (key) => /^[A-Za-z0-9_:-]+$/.test(key);
+        if (changes && this.onlineModelId === active.modelId
+          && changes.modelKeys.every(safePath) && changes.fingerprints.every(safePath)) {
+          fields["artifact.updatedAt"] = value.updatedAt;
+          for (const key of changes.modelKeys) fields[`artifact.models.${key}`] = value.models[key];
+          for (const key of changes.fingerprints) fields[`artifact.seenFingerprints.${key}`] = value.seenFingerprints[key];
+        } else {
+          fields.artifact = value;
+        }
+        const updated = await this.modelVersionModel.updateOne(
+          expected, { $set: fields },
           { runValidators: true },
         );
+        if (!updated.matchedCount) throw conflict();
+        this.onlineModelId = active.modelId;
       } else {
+        const newModelId = `online-${version}-${Date.now()}`;
         await mongoose.connection.transaction(async (session) => {
-          if (active) await this.modelVersionModel.updateOne(
-            { modelId: active.modelId },
+          if (active && !(await this.modelVersionModel.updateOne(
+            expected,
             { $set: { status: "archived", archivedAt: new Date() } },
             { session },
-          );
+          )).matchedCount) throw conflict();
           await this.modelVersionModel.create([{
-            modelId: `online-${version}-${Date.now()}`,
+            modelId: newModelId,
             kind: "online-ridge",
             version,
             status: "active",
-            generatedAt: value.updatedAt || new Date(),
+            generatedAt,
             promotedAt: new Date(),
             archivedAt: null,
             parentModelId: active?.modelId || null,
@@ -713,7 +780,10 @@ export class MongoMarketStore extends JsonMarketStore {
             artifact: value,
           }], { session });
         });
+        this.onlineModelId = newModelId;
       }
+      this.onlineModelDate = generatedAt;
+      this.onlineModelCellSize = value.spatialCellSizeMeters;
     });
     // JSON remains a compatibility snapshot, never the authoritative model.
     await super.saveModelState(value);
@@ -744,6 +814,8 @@ export class MongoMarketStore extends JsonMarketStore {
       let query = this.listingScoreModel.find({ modelId: active.modelId })
         .select({
           _id: 0,
+          token: 1, rank: 1, recommendation: 1, dealValue: 1, confidence: 1,
+          risk: 1, band: 1, propertyQuality: 1,
           "snapshot.token": 1,
           "snapshot.rank": 1,
           "snapshot.title": 1,
@@ -761,7 +833,52 @@ export class MongoMarketStore extends JsonMarketStore {
       if (limit > 0) query = query.limit(limit);
       return query;
     });
-    return { model: plain(active), listings: scores.map((item) => plain(item.snapshot)) };
+    // Early imports kept only valuation/evidence in the snapshot. The indexed
+    // score and listing documents still supply the actual score and features.
+    const incomplete = scores.filter(({ snapshot }) =>
+      !snapshot?.property || !snapshot.amenities || !snapshot.asking || !snapshot.title || !snapshot.neighborhood);
+    const listingsByToken = new Map();
+    const featuresByToken = new Map();
+    for (let start = 0; start < incomplete.length; start += 500) {
+      const tokens = incomplete.slice(start, start + 500).map((item) => item.token);
+      const documents = await this.mongoOperation("scores.listing-features", () =>
+        this.listingModel.find({ token: { $in: tokens } }, {
+          _id: 0, token: 1, title: 1, neighborhood: 1, url: 1, subcategory: 1,
+          property: 1, amenities: 1, pricing: 1, coordinates: 1, quality: 1, lifecycle: 1,
+        }).maxTimeMS(2_000).lean());
+      for (const item of documents) listingsByToken.set(item.token, item);
+      for (const item of cleanListings(documents).records) featuresByToken.set(item.token, item);
+    }
+    const listings = scores.map((item) => {
+      const snapshot = item.snapshot || {};
+      const listing = listingsByToken.get(item.token);
+      const features = featuresByToken.get(item.token);
+      return {
+        ...snapshot,
+        token: item.token, rank: item.rank,
+        title: snapshot.title || listing?.title || item.token,
+        neighborhood: snapshot.neighborhood || listing?.neighborhood,
+        url: snapshot.url || listing?.url,
+        property: snapshot.property ?? features?.property,
+        amenities: snapshot.amenities ?? features?.amenities,
+        asking: snapshot.asking ?? features?.pricing ?? {
+          askingPrice: listing?.pricing?.price, askingPricePerMeter: listing?.pricing?.pricePerMeter,
+        },
+        valuation: snapshot.valuation || {},
+        scores: {
+          recommendation: item.recommendation, dealValue: item.dealValue, confidence: item.confidence,
+          risk: item.risk, propertyQuality: item.propertyQuality, band: item.band, ...snapshot.scores,
+        },
+      };
+    });
+    return { model: plain(active), listings };
+  }
+
+  async activeScoringVersion() {
+    const active = await this.mongoOperation("scenario.source-version", () =>
+      this.modelVersionModel.findOne({ kind: "batch-price", status: "active" })
+        .select({ _id: 0, version: 1 }).lean());
+    return active?.version;
   }
 
   async scoredListingSnapshot(token, { modelId = null } = {}) {

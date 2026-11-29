@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "رصدخانه بازار مسکن اوج",
+  "short_name": "رصد اوج",
+  "description": "رصد آگهی‌های املاک و تحلیل بازار مسکن اوج",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "/catalog",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#56247e",
+  "theme_color": "#56247e",
+  "icons": [
+    { "src": "/assets/owj-market-v1/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/owj-market-v1/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/owj-market-v1/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/assets/owj-market-v1/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

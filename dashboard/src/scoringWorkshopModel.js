@@ -75,17 +75,25 @@ export function calculatePropertyScore(listing, config) {
   return { score: Math.round(clamp(50 + adjustment)), adjustment: Number(adjustment.toFixed(1)), contributions };
 }
 
+export function hasDealComponents(scores) {
+  return Number.isFinite(scores?.modelValue) && Number.isFinite(scores?.nearbyValue) &&
+    Number.isFinite(scores?.localPosition);
+}
+
 export function calculateScenario(listings, config = DEFAULT_SCORING_CONFIG) {
   const dealWeightTotal = config.modelValue + config.nearbyValue + config.localPosition;
   const overallWeightTotal = config.valuationWeight + config.propertyWeight + config.neighborhoodWeight;
   const dealDenominator = dealWeightTotal || 1;
   const overallDenominator = overallWeightTotal || 1;
-  const derivedNeighborhoods = deriveNeighborhoodScores(listings);
-  const rows = listings.map((listing) => {
-    const calculatedDealValue = (listing.scores.modelValue * config.modelValue + listing.scores.nearbyValue * config.nearbyValue +
-      listing.scores.localPosition * config.localPosition) / dealDenominator;
-    const dealValue = config.modelValue === 45 && config.nearbyValue === 40 && config.localPosition === 15 &&
-      Number.isFinite(listing.scores.dealValue) ? listing.scores.dealValue : calculatedDealValue;
+  const scorableListings = listings.filter(({ scores }) => Number.isFinite(scores?.dealValue) || hasDealComponents(scores));
+  const derivedNeighborhoods = deriveNeighborhoodScores(scorableListings);
+  const defaultDealWeights = config.modelValue === 45 && config.nearbyValue === 40 && config.localPosition === 15;
+  const rows = scorableListings.map((listing) => {
+    // Older score snapshots retain the aggregate, but may omit its three inputs.
+    const useStoredDeal = Number.isFinite(listing.scores.dealValue) && (defaultDealWeights || !hasDealComponents(listing.scores));
+    const dealValue = useStoredDeal ? listing.scores.dealValue :
+      (listing.scores.modelValue * config.modelValue + listing.scores.nearbyValue * config.nearbyValue +
+        listing.scores.localPosition * config.localPosition) / dealDenominator;
     const property = calculatePropertyScore(listing, config);
     const derivedNeighborhood = derivedNeighborhoods[listing.neighborhood]?.score ?? 50;
     const neighborhoodScore = clamp(config.neighborhoodScores?.[listing.neighborhood] ?? derivedNeighborhood);

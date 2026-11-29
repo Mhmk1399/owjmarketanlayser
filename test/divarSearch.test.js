@@ -81,3 +81,18 @@ test("records an explicit shortfall when Divar exhausts an area", async () => {
   assert.equal(result.pagesFetched, 1);
   assert.equal(result.stopReason, "source-exhausted");
 });
+
+test("a missing pagination flag or an unidentifiable post cannot prove an area was exhausted", async () => {
+  const fetch = async (pages) => fetchApartmentAreaListings({
+    post: async () => ({ status: () => 200, json: async () => pages.shift() }),
+  }, { id: 992 }, { limit: 15 });
+  const withoutFlag = responseFixture({ tokens: ["known"] });
+  delete withoutFlag.pagination.has_next_page;
+  assert.equal((await fetch([withoutFlag])).stopReason, "pagination-unavailable");
+  const result = await fetch([
+    responseFixture({ tokens: ["known", "bad/token"] }),
+    responseFixture({ tokens: ["final"], hasNextPage: false }),
+  ]);
+  assert.deepEqual(result.listings.map(({ token }) => token), ["known", "final"]);
+  assert.equal(result.stopReason, "unidentified-post-rows");
+});

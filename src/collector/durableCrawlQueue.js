@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { AreaCrawlJob, CrawlCycle } from "../models/crawlJob.js";
+import { completedAreaJob } from "./runDurableCycle.js";
 
 const SCOPE = "tehran-buy-apartment";
 const LEASE_MS = 120_000;
+const MAX_RESUME_AGE_MS = 7 * 86_400_000;
 const plain = (value) => value ? JSON.parse(JSON.stringify(value)) : null;
 const leaseError = () => Object.assign(new Error("Crawler lease was lost"), { code: "crawl-lease-lost" });
 
@@ -19,7 +21,7 @@ export function publicAreaJob(job) {
   const candidates = job.candidates || [];
   return {
     jobId: job.jobId, cycleId: job.cycleId, area: job.area,
-    status: job.status === "completed" && candidates.some((item) => item.outcome === "failed") ? "failed"
+    status: job.status === "completed" && !completedAreaJob(job) ? "failed"
       : job.status === "running" ? job.stage === "discovery" ? "discovering" : "processing" : job.status,
     stage: job.stage, requestedAt: job.requestedAt, startedAt: job.startedAt, endedAt: job.endedAt,
     discovered: candidates.length,
@@ -56,6 +58,27 @@ export class DurableCrawlQueue {
 
   async open({ partitions, mode = "full", nextAreaOffset = 0, owner }) {
     let cycle = await this.cycles.findOne({ scope: SCOPE, status: "active" }).lean();
+    const now = this.now();
+    if (cycle && new Date(cycle.createdAt).getTime() <= now.getTime() - MAX_RESUME_AGE_MS) {
+      // An old search result cannot confirm that a listing still exists or
+      // support marking a missing listing as removed. Preserve its checkpoints.
+      const retire = async (session) => {
+        const options = session ? { session } : {};
+        const change = await this.cycles.updateOne({
+          cycleId: cycle.cycleId, status: "active",
+          $and: [
+            { $or: [{ owner: null }, { leaseUntil: { $lte: now } }] },
+            { $or: [{ cooldownUntil: null }, { cooldownUntil: { $lte: now } }] },
+          ],
+        }, { $set: { status: "superseded", owner: null, leaseUntil: null } }, options);
+        if (!change.matchedCount) throw Object.assign(new Error("Old cycle is leased, cooling down or already retired"), { code: "crawl-cycle-unavailable" });
+        await this.jobs.updateMany({ cycleId: cycle.cycleId, status: { $in: ["queued", "running"] } },
+          { $set: { status: "failed", errorCode: "stale-discovery", endedAt: now, leaseOwner: null, leaseUntil: null } }, options);
+      };
+      if (this.cycles.db?.transaction) await this.cycles.db.transaction(retire);
+      else await retire();
+      cycle = null;
+    }
     if (!cycle) {
       try {
         cycle = plain(await this.cycles.create({
@@ -67,7 +90,6 @@ export class DurableCrawlQueue {
         cycle = await this.cycles.findOne({ scope: SCOPE, status: "active" }).lean();
       }
     }
-    const now = this.now();
     const acquired = await this.cycles.findOneAndUpdate({
       cycleId: cycle.cycleId, status: "active",
       $and: [

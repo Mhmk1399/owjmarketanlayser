@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "start:api": "node src/apiProcess.js",
     "start:crawler": "node src/crawlerProcess.js",
+    "start:crawler:continuous": "node scripts/start-continuous-crawler.mjs",
     "start:scorer": "node src/scorerProcess.js",
     "dev": "node --watch src/index.js",
     "dev:mongodb": "node --watch scripts/dev-mongodb.js",

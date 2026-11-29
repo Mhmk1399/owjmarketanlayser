@@ -17,7 +17,7 @@ const cycleSchema = new Schema({
   cycleId: { type: String, required: true },
   scope: { type: String, enum: ["tehran-buy-apartment"], required: true },
   mode: { type: String, enum: ["full", "targeted"], required: true },
-  status: { type: String, enum: ["active", "completed"], required: true },
+  status: { type: String, enum: ["active", "completed", "superseded"], required: true },
   partitions: { type: [partitionSchema], required: true, validate: (items) => items.length > 0 && items.length <= 168 },
   nextAreaOffset: { type: Number, required: true, min: 0 },
   owner: { type: String, default: null },

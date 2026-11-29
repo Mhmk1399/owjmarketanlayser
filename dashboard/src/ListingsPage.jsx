@@ -1,36 +1,67 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useListingAssignments } from "./ListingAssignment.jsx";
+import ListingCard from "./CatalogListingCard.jsx";
+import DynamicSelect from "./DynamicSelect.jsx";
+import { categoryLabel, lifecycleLabels } from "./listingLabels.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppFooter,
   AppHeader,
   Icon,
   T,
-  formatMoney,
   formatNumber,
-  formatYear,
   injectGlobalCSS,
 } from "./shared.jsx";
-const lifecycleLabels = {
-  active: "فعال",
-  "not-seen": "دیده‌نشده",
-  "possibly-removed": "احتمال حذف",
-  removed: "حذف‌شده",
-};
-const readinessLabels = {
-  "scoring-ready": "آماده امتیازدهی",
-  "history-only": "فقط سابقه",
-};
-const advertiserLabels = {
-  personal: "شخصی",
-  "real-estate-business": "مشاور املاک",
-  unknown: "نامشخص",
-};
-const amenityDisplayLabels = {
-  elevator: "آسانسور",
-  parking: "پارکینگ",
-  storage: "انباری",
-  balcony: "بالکن",
-};
 const LISTINGS_PAGE_SIZE = 40;
+
+function refreshWhileVisible(refresh, intervalMs, initialDelay = 0) {
+  const controller = new AbortController();
+  let timer;
+  let busy = false;
+  let nextRefresh = Date.now() + initialDelay;
+  function schedule() {
+    clearTimeout(timer);
+    if (document.hidden || busy || controller.signal.aborted) return;
+    timer = setTimeout(async () => {
+      busy = true;
+      try {
+        await refresh(controller.signal);
+      } finally {
+        busy = false;
+        nextRefresh = Date.now() + intervalMs;
+        schedule();
+      }
+    }, Math.max(0, nextRefresh - Date.now()));
+  }
+  document.addEventListener("visibilitychange", schedule);
+  schedule();
+  return () => {
+    document.removeEventListener("visibilitychange", schedule);
+    clearTimeout(timer);
+    controller.abort();
+  };
+}
+const lifecycleOptions = [
+  { value: "all", label: "همه" },
+  ...Object.entries(lifecycleLabels).map(([value, label]) => ({ value, label })),
+];
+const readinessOptions = [
+  { value: "all", label: "همه وضعیت‌ها" },
+  { value: "scoring-ready", label: "آماده امتیازدهی" },
+  { value: "history-only", label: "فقط سابقه" },
+];
+const advertiserOptions = [
+  { value: "all", label: "همه آگهی‌دهندگان" },
+  { value: "personal", label: "فایل شخصی" },
+  { value: "real-estate-business", label: "مشاور املاک" },
+  { value: "unknown", label: "نامشخص" },
+];
+const scoreBandOptions = [
+  { value: "all", label: "همه رده‌ها" },
+  { value: "strong-value", label: "ارزش قوی" },
+  { value: "promising", label: "امیدبخش" },
+  { value: "fair", label: "منصفانه" },
+  { value: "weak-value", label: "ضعیف" },
+];
 
 /*
  * OWJ catalog presentation. Styles live in this JSX file and are scoped to
@@ -49,7 +80,7 @@ const CATALOG_CSS = `
     min-height: 100svh;
     background: ${T.bg};
     color: ${T.text};
-    font-family: var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+    font-family: var(--font-family);
     direction: rtl;
     overflow-x: clip;
     text-align: right;
@@ -57,11 +88,11 @@ const CATALOG_CSS = `
   .listings-page *, .listings-page *::before, .listings-page *::after {
     box-sizing: border-box;
   }
-  .listings-page :where(a, button, input, select, summary):focus-visible {
+  .listings-page :where(a, button, input, summary):focus-visible {
     outline: 3px solid rgba(102, 48, 141, .26);
     outline-offset: 3px;
   }
-  .listings-page button, .listings-page input, .listings-page select {
+  .listings-page :where(button, input) {
     font: inherit;
   }
   .listings-page a { color: inherit; }
@@ -174,6 +205,12 @@ const CATALOG_CSS = `
     font-weight: 850;
     color: ${T.text};
   }
+  .listings-page .listing-filters__toggle, .listings-page .listing-filters__show-results { display: none; }
+  .listings-page .listing-filters__options { display: contents; }
+  @media (min-width: 768px) {
+    .listings-page .listing-filters__toolbar { grid-row: 1; }
+    .listings-page .catalog-voice { grid-row: 2; }
+  }
   .listings-page .listing-filters__toolbar .listing-reset {
     display: inline-flex;
     align-items: center;
@@ -195,7 +232,7 @@ const CATALOG_CSS = `
     border-color: ${T.primaryBg2};
     color: ${T.primary};
   }
-  .listings-page .listing-filter {
+  .listings-page :is(.listing-filter, .listing-choice) {
     display: flex;
     flex-direction: column;
     gap: 7px;
@@ -204,9 +241,8 @@ const CATALOG_CSS = `
     font-size: 12px;
     font-weight: 750;
   }
-  .listings-page .listing-filter > span:first-child { line-height: 1.7; }
-  .listings-page .listing-filter input,
-  .listings-page .listing-filter select {
+  .listings-page .listing-filter > span:first-child, .listings-page .listing-choice > label { line-height: 1.7; }
+  .listings-page .listing-filter > input {
     display: block;
     width: 100%;
     min-width: 0;
@@ -222,20 +258,15 @@ const CATALOG_CSS = `
     direction: rtl;
     transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
   }
-  .listings-page .listing-filter select {
-    cursor: pointer;
-    padding-inline-end: 10px;
-    text-overflow: ellipsis;
-  }
-  .listings-page .listing-filter input::placeholder {
+  .listings-page .listing-filter > input::placeholder {
     color: #91949c;
     font-weight: 450;
   }
-  .listings-page .listing-filter :is(input,select):hover,
+  .listings-page .listing-filter > input:hover,
   .listings-page .listing-range-card input:hover {
     border-color: #b8bbc4;
   }
-  .listings-page .listing-filter :is(input,select):focus,
+  .listings-page .listing-filter > input:focus,
   .listings-page .listing-range-card input:focus {
     outline: none;
     border-color: ${T.primary};
@@ -251,18 +282,6 @@ const CATALOG_CSS = `
     color: ${T.textMuted};
     pointer-events: none;
   }
-  .listings-page .listing-multiselect { position: relative; min-width: 0; }
-  .listings-page .listing-multiselect > span { display: block; margin-bottom: 7px; color: ${T.textSec}; font-size: 12px; font-weight: 750; }
-  .listings-page .listing-multiselect details { position: relative; }
-  .listings-page .listing-multiselect summary { display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:49px;padding:10px 13px;border:1px solid ${T.borderLight};border-radius:12px;background:${T.surface};color:${T.text};cursor:pointer;font-size:13px;font-weight:650;list-style:none; }
-  .listings-page .listing-multiselect summary::-webkit-details-marker { display:none; }
-  .listings-page .listing-multiselect summary small { color:${T.primary};font-size:11px; }
-  .listings-page .listing-multiselect__panel { position:absolute;z-index:40;inset-inline:0;top:calc(100% + 7px);display:grid;min-width:min(330px,calc(100vw - 64px));gap:9px;padding:12px;border:1px solid ${T.borderMed};border-radius:13px;background:${T.surface};box-shadow:${T.shadow}; }
-  .listings-page .listing-multiselect__panel input[type="search"] { width:100%;height:42px;padding:8px 11px;border:1px solid ${T.borderLight};border-radius:9px;background:${T.surfaceLight};color:${T.text};outline:0; }
-  .listings-page .listing-multiselect__options { display:grid;max-height:260px;overflow:auto;overscroll-behavior:contain; }
-  .listings-page .listing-multiselect__options label { display:flex;align-items:center;gap:9px;min-height:40px;padding:7px 5px;border-bottom:1px solid ${T.border};color:${T.textSec};cursor:pointer;font-size:12px; }
-  .listings-page .listing-multiselect__options input { width:17px;height:17px;accent-color:${T.primary}; }
-  .listings-page .listing-multiselect__clear { min-height:38px;border:1px solid ${T.borderLight};border-radius:8px;background:${T.surfaceLight};color:${T.textSec};cursor:pointer;font:inherit;font-size:11px;font-weight:750; }
   .listings-page .listing-filter-chips { grid-column:1/-1;display:flex;flex-wrap:wrap;gap:7px; }
   .listings-page .listing-filter-chips button { display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:5px 10px;border:1px solid ${T.primaryBg2};border-radius:999px;background:${T.primaryBg};color:${T.primary};cursor:pointer;font:inherit;font-size:11px;font-weight:750; }
   .listings-page .scenario-filter-note { grid-column:1/-1;margin:-4px 0 0;color:${T.textMuted};font-size:11px;line-height:1.8; }
@@ -329,7 +348,7 @@ const CATALOG_CSS = `
     padding: 21px;
     border-top: 1px solid ${T.border};
   }
-  .listings-page .listing-filters__advanced-body > .listing-filter { grid-column: span 2; }
+  .listings-page .listing-filters__advanced-body > :is(.listing-filter, .listing-choice) { grid-column: span 2; }
   .listings-page .listing-range-card {
     grid-column: span 2;
     display: grid;
@@ -467,207 +486,10 @@ const CATALOG_CSS = `
   }
   .listings-page .catalog-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr));
+    align-items: start;
     gap: 17px;
   }
-  .listings-page .catalog-card {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    padding: clamp(18px, 2vw, 24px);
-    background: ${T.surface};
-    border: 1px solid ${T.border};
-    border-radius: 20px;
-    box-shadow: ${T.shadow};
-    transition: box-shadow .2s ease, border-color .2s ease, transform .2s ease;
-  }
-  .listings-page .catalog-card:hover {
-    border-color: ${T.borderLight};
-    box-shadow: ${T.shadowLg};
-    transform: translateY(-2px);
-  }
-  .listings-page .catalog-card__top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(150px, .7fr);
-    gap: 18px;
-    align-items: start;
-  }
-  .listings-page .catalog-card__identity { min-width: 0; }
-  .listings-page .catalog-card__location {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: ${T.textMuted};
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1.7;
-  }
-  .listings-page .catalog-card h2 {
-    margin: 9px 0 7px;
-    font-size: clamp(15px, 1.3vw, 18px);
-    line-height: 1.9;
-    font-weight: 850;
-    color: ${T.text};
-    overflow-wrap: anywhere;
-  }
-  .listings-page .catalog-card h2 a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .listings-page .catalog-card h2 a:hover { color: ${T.primary}; }
-  .listings-page .catalog-card__identity p {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    min-height: 43px;
-    margin: 0;
-    color: ${T.textSec};
-    font-size: 12px;
-    line-height: 1.9;
-    overflow-wrap: anywhere;
-  }
-  .listings-page .catalog-card__price {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 5px;
-    min-width: 0;
-    padding-inline-start: 17px;
-    border-inline-start: 1px solid ${T.border};
-  }
-  .listings-page .catalog-card__price-label {
-    color: ${T.textMuted};
-    font-size: 11px;
-    font-weight: 650;
-  }
-  .listings-page .catalog-card__price > strong {
-    color: ${T.text};
-    font-size: clamp(15px, 1.4vw, 19px);
-    font-weight: 900;
-    line-height: 1.8;
-    overflow-wrap: anywhere;
-  }
-  .listings-page .catalog-card__price > span {
-    color: ${T.textSec};
-    font-size: 11px;
-    line-height: 1.7;
-  }
-  .listings-page .scenario-score-badge {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 3px 6px;
-    max-width: 100%;
-    padding: 5px 9px;
-    margin-top: 9px;
-    background: ${T.secondaryBg};
-    border: 1px solid ${T.secondaryBg2};
-    border-radius: 9px;
-    color: ${T.secondaryDark};
-    font-size: 10px;
-    font-weight: 700;
-    overflow-wrap: anywhere;
-  }
-  .listings-page .scenario-score-badge strong { font-size: 14px; color: ${T.secondaryDark}; font-weight: 900; }
-  .listings-page .scenario-score-badge small { font-size: 10px; opacity: .95; }
-  .listings-page .catalog-facts {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 9px;
-    margin: 0;
-    padding: 14px 0;
-    border-top: 1px solid ${T.border};
-    border-bottom: 1px solid ${T.border};
-  }
-  .listings-page .catalog-facts > div {
-    min-width: 0;
-    padding: 10px 11px;
-    border-radius: 10px;
-    background: ${T.raised};
-  }
-  .listings-page .catalog-facts dt {
-    margin-bottom: 5px;
-    color: ${T.textMuted};
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .listings-page .catalog-facts dd {
-    margin: 0;
-    color: ${T.text};
-    font-size: 12px;
-    font-weight: 800;
-    line-height: 1.8;
-    overflow-wrap: anywhere;
-  }
-  .listings-page .catalog-card__foot {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    gap: 12px;
-    margin-top: auto;
-  }
-  .listings-page .catalog-tags {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 7px;
-    min-width: 0;
-  }
-  .listings-page .status-pill, .listings-page .detail-chip {
-    display: inline-flex;
-    align-items: center;
-    min-height: 27px;
-    max-width: 100%;
-    padding: 4px 9px;
-    border: 1px solid ${T.border};
-    border-radius: 8px;
-    background: ${T.raised};
-    color: ${T.textSec};
-    font-size: 10px;
-    line-height: 1.7;
-    font-weight: 700;
-    white-space: normal;
-  }
-  .listings-page .status-pill--active {
-    background: ${T.greenBg};
-    color: ${T.green};
-    border-color: ${T.greenBg2};
-  }
-  .listings-page .status-pill--not-seen,
-  .listings-page .status-pill--possibly-removed {
-    background: ${T.orangeBg};
-    color: ${T.orange};
-    border-color: ${T.orangeBg2};
-  }
-  .listings-page .status-pill--removed {
-    background: ${T.redBg};
-    color: ${T.red};
-    border-color: ${T.redBg2};
-  }
-  .listings-page .detail-chip { background: ${T.surface}; }
-  .listings-page .catalog-detail-link {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    flex: none;
-    min-height: 43px;
-    padding: 10px 12px;
-    border: 1px solid ${T.primaryBg2};
-    border-radius: 11px;
-    background: ${T.primaryBg};
-    color: ${T.primary};
-    text-decoration: none;
-    font-size: 12px;
-    font-weight: 850;
-    transition: background .18s ease, transform .18s ease;
-  }
-  .listings-page .catalog-detail-link:hover {
-    background: ${T.primaryBg2};
-  }
-  .listings-page .catalog-detail-link svg { transform: rotate(180deg); }
   .listings-page .location-state {
     display: flex;
     align-items: center;
@@ -741,50 +563,37 @@ const CATALOG_CSS = `
   }
   @keyframes owjCatalogSpin { to { transform: rotate(360deg); } }
   @media (max-width: 1180px) {
-    .listings-page .catalog-card__top { grid-template-columns: 1fr; }
-    .listings-page .catalog-card__price {
-      border-inline-start: 0;
-      border-top: 1px solid ${T.border};
-      padding-inline-start: 0;
-      padding-top: 12px;
-    }
     .listings-page .listing-filters {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .listings-page .listing-filter--search { grid-column: span 3; }
-    .listings-page .listing-filters__advanced-body > .listing-filter { grid-column: span 3; }
+    .listings-page .listing-filters__advanced-body > :is(.listing-filter, .listing-choice) { grid-column: span 3; }
     .listings-page .listing-range-card { grid-column: span 3; }
   }
-  @media (max-width: 920px) {
-    .listings-page .catalog-grid { grid-template-columns: minmax(0, 1fr); }
-    .listings-page .catalog-card__top { grid-template-columns: minmax(0,1fr) minmax(180px,.6fr); }
-    .listings-page .catalog-card__price {
-      border-top: 0;
-      border-inline-start: 1px solid ${T.border};
-      padding-top: 0;
-      padding-inline-start: 18px;
-    }
-  }
-  @media (max-width: 640px) {
+  @media (max-width: 767px) {
     .listings-page .listings-main { padding: 16px 14px 54px; }
     .listings-page .listings-hero {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 17px;
-      padding: 23px 20px;
-      border-radius: 18px;
-      margin-bottom: 14px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      padding: 4px 0 12px;
+      border: 0;
+      margin-bottom: 0;
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
     }
-    .listings-page .listings-hero p { font-size: 12px; }
+    .listings-page .listings-hero::before,
+    .listings-page .listings-hero :is(.location-kicker, p) { display: none; }
+    .listings-page .listings-hero h1 { margin: 0; font-size: clamp(1.1rem, 4.8vw, 1.45rem); }
     .listings-page .listing-total {
-      width: 100%;
       flex-direction: row;
-      justify-content: space-between;
-      min-height: 74px;
-      text-align: right;
-      padding: 12px 17px;
-      border-radius: 13px;
+      gap: 4px;
+      min-width: 0;
+      min-height: 0;
+      padding: 4px 8px;
+      border-radius: 8px;
     }
-    .listings-page .listing-total strong { font-size: 29px; }
+    .listings-page .listing-total strong { font-size: 1rem; }
     .listings-page .listing-filters {
       grid-template-columns: repeat(2, minmax(0,1fr));
       gap: 12px;
@@ -792,44 +601,45 @@ const CATALOG_CSS = `
       border-radius: 18px;
       margin-bottom: 14px;
     }
-    .listings-page .listing-filters__toolbar { gap: 10px; }
-    .listings-page .listing-filters__toolbar h2 { font-size: 15px; }
+    .listings-page .listing-filters__toolbar { gap: 8px; padding: 0; }
+    .listings-page .listing-filters__toolbar h2 { display: none; }
+    .listings-page .listing-filters__toggle, .listings-page .listing-filters__show-results {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border: 1px solid ${T.primaryBg2};
+      border-radius: 10px;
+      font: inherit;
+      font-size: .875rem;
+      font-weight: 700;
+      color: ${T.primary};
+      background: ${T.primaryBg};
+      cursor: pointer;
+    }
+    .listings-page .listing-filters__show-results { grid-column: 1 / -1; }
+    .listings-page .listing-filters__toggle-count { font-size: .75rem; }
+    .listings-page .listing-filters__options[data-expanded="false"] > :not([role="alert"]) { display: none; }
+    .listings-page .listing-filters__toolbar .listing-reset[data-idle="true"] { display: none; }
     .listings-page .listing-filters__toolbar .listing-reset { min-height: 41px; padding-inline: 10px; font-size: 11px; }
     .listings-page .listing-filter--search { grid-column: 1 / -1; }
-    .listings-page .listing-multiselect { grid-column: 1 / -1; }
-    .listings-page .listing-multiselect__panel { position:static;min-width:0;margin-top:7px; }
+    .listings-page .listing-filter--district { grid-column: 1 / -1; }
     .listings-page .listing-filter-chips button { min-height:40px; }
     .listings-page .catalog-voice { grid-template-columns:minmax(0,1fr); }
     .listings-page .catalog-voice__actions { width:100%; }
     .listings-page .catalog-voice__button { flex:1;min-height:48px; }
-    .listings-page .listing-filters > .listing-filter[for='lifecycle-filter'] { grid-column: 1 / -1; }
-    .listings-page .listing-filter :is(input,select) { height: 49px; }
+    .listings-page .listing-filter > input { height: 49px; }
     .listings-page .listing-filters__advanced-body { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 15px; gap: 12px; }
-    .listings-page .listing-filters__advanced-body > .listing-filter { grid-column: 1 / -1; }
+    .listings-page .listing-filters__advanced-body > :is(.listing-filter, .listing-choice) { grid-column: 1 / -1; }
     .listings-page .listing-range-card { grid-column: 1 / -1; }
-    .listings-page .catalog-card { padding: 17px; gap: 15px; border-radius: 17px; }
-    .listings-page .catalog-card__top { grid-template-columns: minmax(0,1fr); gap: 15px; }
-    .listings-page .catalog-card__price {
-      border-inline-start: 0;
-      border-top: 1px solid ${T.border};
-      padding-inline-start: 0;
-      padding-top: 12px;
-      align-items: flex-start;
-    }
-    .listings-page .catalog-card__price > strong { font-size: 20px; }
-    .listings-page .catalog-card h2 { font-size: 16px; }
-    .listings-page .catalog-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-    .listings-page .catalog-card__foot { flex-direction: column; align-items: stretch; gap: 16px; }
-    .listings-page .catalog-detail-link { width: 100%; min-height: 47px; }
-    .listings-page .catalog-tags { align-items: flex-start; }
     .listings-page .listing-results { font-size: 12px; line-height: 1.9; }
   }
   @media (max-width: 360px) {
     .listings-page .listing-filters { padding: 13px; gap: 10px; }
-    .listings-page .listing-filter :is(input,select) { font-size: 12px; padding-inline: 9px; }
+    .listings-page .listing-filter:not(.listing-filter--search) > input { padding-inline: 9px; }
     .listings-page .listing-range-card { padding: 11px; }
     .listings-page .listing-range-card input { font-size: 11px; }
-    .listings-page .catalog-card { padding: 15px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .listings-page *, .listings-page *::before, .listings-page *::after {
@@ -840,42 +650,13 @@ const CATALOG_CSS = `
   }
 `;
 
-function SelectFilter({ id, label, value, onChange, children }) {
+function SelectFilter({ id, label, className = "", ...props }) {
   return (
-    <label className="listing-filter" htmlFor={id}>
-      <span>{label}</span>
-      <select
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </select>
-    </label>
+    <div className={`listing-choice ${className}`}>
+      <label htmlFor={id}>{label}</label>
+      <DynamicSelect id={id} label={label} {...props} />
+    </div>
   );
-}
-function MultiSelectFilter({ id, label, options, values, onChange }) {
-  const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search.trim().toLocaleLowerCase("fa"));
-  const visible = deferredSearch
-    ? options.filter((item) => item.toLocaleLowerCase("fa").includes(deferredSearch))
-    : options;
-  const toggle = (value) => onChange(values.includes(value)
-    ? values.filter((item) => item !== value)
-    : [...values, value]);
-  return <div className="listing-multiselect">
-    <span id={`${id}-label`}>{label}</span>
-    <details>
-      <summary aria-labelledby={`${id}-label`}><span>{values.length ? `${formatNumber(values.length)} محله انتخاب شده` : "همه محله‌ها"}</span>{values.length > 0 && <small>{formatNumber(values.length)}</small>}</summary>
-      <div className="listing-multiselect__panel">
-        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="جستجوی محله" aria-label="جستجوی محله" />
-        <div className="listing-multiselect__options" role="group" aria-labelledby={`${id}-label`}>
-          {visible.map((value) => <label key={value}><input type="checkbox" checked={values.includes(value)} onChange={() => toggle(value)} /><span>{value}</span></label>)}
-        </div>
-        {values.length > 0 && <button className="listing-multiselect__clear" type="button" onClick={() => onChange([])}>پاک کردن محله‌ها</button>}
-      </div>
-    </details>
-  </div>;
 }
 function VoiceFilterPanel({ onApply, resultCount }) {
   const [enabled, setEnabled] = useState(null);
@@ -1025,105 +806,6 @@ function VoiceFilterPanel({ onApply, resultCount }) {
     {message && <p className="catalog-voice__status" role={hasError ? "alert" : "status"} data-error={hasError}>{message}</p>}
   </div>;
 }
-function ListingCard({ listing }) {
-  const details = listing.propertyDetails || {};
-  const amenities = Object.entries(listing.amenities || {}).filter(
-    ([, value]) => value === true,
-  );
-  return (
-    <article className="catalog-card">
-      <div className="catalog-card__top">
-        <div className="catalog-card__identity">
-          <span className="catalog-card__location">
-            <Icon name="location" size={15} />
-            {listing.neighborhood || listing.district || "مکان نامشخص"}
-          </span>
-          <h2>
-            <a href={`/listing/${listing.token}`}>{listing.title}</a>
-          </h2>
-          <p>
-            {listing.description || "توضیح عمومی برای این آگهی ثبت نشده است."}
-          </p>
-        </div>
-        <div className="catalog-card__price">
-          {listing.scenarioScore && (
-            <div
-              className="scenario-score-badge"
-              aria-label={`امتیاز سناریوی ${listing.scenarioScore.scenarioName}`}
-            >
-              <span>{listing.scenarioScore.scenarioName}</span>
-              <strong>
-                {formatNumber(listing.scenarioScore.recommendation)}
-              </strong>
-              <small>رتبه {formatNumber(listing.scenarioScore.rank)}</small>
-            </div>
-          )}
-          {!listing.scenarioScore && listing.marketScore && (
-            <div className="scenario-score-badge" aria-label="امتیاز فعال بازار">
-              <span>امتیاز بازار</span>
-              <strong>{formatNumber(listing.marketScore.recommendation)}</strong>
-              <small>رتبه {formatNumber(listing.marketScore.rank)}</small>
-            </div>
-          )}
-          <small className="catalog-card__price-label">قیمت کل</small>
-          <strong>{formatMoney(listing.pricing?.price)}</strong>
-          <span>هر متر {formatMoney(listing.pricing?.pricePerMeter)}</span>
-        </div>
-      </div>
-      <dl className="catalog-facts">
-        <div>
-          <dt>متراژ</dt>
-          <dd>{formatNumber(listing.property?.area)} متر</dd>
-        </div>
-        <div>
-          <dt>اتاق</dt>
-          <dd>{formatNumber(listing.property?.rooms)}</dd>
-        </div>
-        <div>
-          <dt>سال ساخت</dt>
-          <dd>{formatYear(listing.property?.constructionYear)}</dd>
-        </div>
-        <div>
-          <dt>طبقه</dt>
-          <dd>{formatNumber(listing.property?.floor)}</dd>
-        </div>
-        <div>
-          <dt>نوع ملک</dt>
-          <dd>{details.propertyType || "—"}</dd>
-        </div>
-        <div>
-          <dt>تصاویر</dt>
-          <dd>{formatNumber(listing.imageCount || 0)}</dd>
-        </div>
-      </dl>
-      <div className="catalog-card__foot">
-        <div className="catalog-tags" aria-label="ویژگی‌های آگهی">
-          <span
-            className={`status-pill status-pill--${listing.lifecycle?.status || "unknown"}`}
-          >
-            {lifecycleLabels[listing.lifecycle?.status] || "نامشخص"}
-          </span>
-          <span className="status-pill">
-            {readinessLabels[listing.quality?.outcome] || "طبقه‌بندی‌نشده"}
-          </span>
-          <span
-            className={`status-pill status-pill--advertiser-${listing.advertiserType}`}
-          >
-            {advertiserLabels[listing.advertiserType] || "نامشخص"}
-          </span>
-          {amenities.slice(0, 4).map(([name]) => (
-            <span className="detail-chip" key={name}>
-              {name}
-            </span>
-          ))}
-        </div>
-        <a className="catalog-detail-link" href={`/listing/${listing.token}`}>
-          مشاهده جزئیات <Icon name="arrow" size={16} />
-        </a>
-      </div>
-    </article>
-  );
-}
 export default function ListingsPage() {
   injectGlobalCSS();
   const initial = new URLSearchParams(window.location.search);
@@ -1131,6 +813,8 @@ export default function ListingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState(initial.get("q") || "");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const filterToggleRef = useRef(null);
   const [districts, setDistricts] = useState([...new Set(initial.getAll("district").filter((value) => value && value !== "all"))]);
   const [category, setCategory] = useState(initial.get("category") || "all");
   const [readiness, setReadiness] = useState(initial.get("readiness") || "all");
@@ -1140,11 +824,31 @@ export default function ListingsPage() {
   );
   const [scenario, setScenario] = useState(initial.get("scenario") || "all");
   const [scenarios, setScenarios] = useState([]);
+  const [scenarioListFailed, setScenarioListFailed] = useState(false);
+  const [scenarioListAttempt, setScenarioListAttempt] = useState(0);
   const [facets, setFacets] = useState({
     districts: [],
     categories: [],
     bounds: {},
   });
+  const districtOptions = useMemo(() =>
+    [...new Set([...facets.districts, ...districts])].map((value) => ({ value, label: value })),
+  [facets.districts, districts]);
+  const categoryOptions = useMemo(() => {
+    const values = new Set(facets.categories);
+    if (category !== "all") values.add(category);
+    return [
+      { value: "all", label: "همه دسته‌ها" },
+      ...Array.from(values, (value) => ({ value, label: categoryLabel(value) })),
+    ];
+  }, [facets.categories, category]);
+  const scenarioOptions = useMemo(() => {
+    const options = scenarios.map((item) => ({ value: item.scenarioId, label: item.name }));
+    if (scenario !== "all" && !options.some((item) => item.value === scenario)) {
+      options.push({ value: scenario, label: "سناریوی انتخاب‌شده" });
+    }
+    return [{ value: "all", label: "امتیاز اصلی بازار" }, ...options];
+  }, [scenarios, scenario]);
   const [total, setTotal] = useState(0);
   const [minPrice, setMinPrice] = useState(initial.get("minPrice") || "");
   const [maxPrice, setMaxPrice] = useState(initial.get("maxPrice") || "");
@@ -1172,10 +876,10 @@ export default function ListingsPage() {
   const [pagination, setPagination] = useState({ page: 0, filterKey });
   const page = pagination.filterKey === filterKey ? pagination.page : 0;
   useEffect(() => {
-    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    const timer = setTimeout(() => {
+    let hasCurrentResults = false;
+    return refreshWhileVisible(async (signal) => {
       const params = new URLSearchParams({
         limit: String(LISTINGS_PAGE_SIZE),
         offset: String(page * LISTINGS_PAGE_SIZE),
@@ -1207,16 +911,26 @@ export default function ListingsPage() {
         scenario === "all"
           ? `/listings?${params}`
           : `/scoring-scenarios/${encodeURIComponent(scenario)}/scores?${params}`;
-      fetch(endpoint, {
-        signal: controller.signal,
+      await fetch(endpoint, {
+        signal,
+        cache: "no-store",
         headers: { accept: "application/json" },
       })
-        .then((response) =>
-          response.ok
-            ? response.json()
-            : Promise.reject(new Error(`HTTP ${response.status}`)),
-        )
+        .then(async (response) => {
+          if (response.ok) return response.json();
+          if (scenario !== "all" && response.status < 500) {
+            const failure = await response.json().catch(() => ({}));
+            const message = {
+              "scenario-not-found": "این سناریو در دسترس نیست. سناریوی دیگری انتخاب کنید.",
+              "scores-not-generated": "هنوز امتیاز پایه‌ای برای رتبه‌بندی فایل‌ها ثبت نشده است.",
+            }[failure.error];
+            if (message) throw Object.assign(new Error(message), { status: response.status });
+          }
+          throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+        })
         .then((payload) => {
+          if (signal.aborted) return;
+          setError(null);
           const lastPage = Math.max(0, Math.ceil((payload.total || 0) / LISTINGS_PAGE_SIZE) - 1);
           if (page > lastPage) {
             setPagination({ page: lastPage, filterKey });
@@ -1224,18 +938,19 @@ export default function ListingsPage() {
           }
           setListings(payload.listings || []);
           setTotal(payload.total || 0);
+          hasCurrentResults = true;
         })
         .catch((caught) => {
-          if (caught.name !== "AbortError") setError(caught.message);
+          if (signal.aborted) return;
+          if (caught.status >= 400 && caught.status < 500 && ![408, 429].includes(caught.status)) {
+            hasCurrentResults = false;
+          }
+          setError({ message: caught.message, showPrevious: hasCurrentResults });
         })
         .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
+          if (!signal.aborted) setLoading(false);
         });
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+    }, 60_000, 250);
   }, [
     query,
     districts,
@@ -1262,18 +977,34 @@ export default function ListingsPage() {
     filterKey,
   ]);
   useEffect(() => {
-    fetch("/listing-facets")
-      .then((response) => response.json())
-      .then(setFacets)
-      .catch(() => {});
+    return refreshWhileVisible(async (signal) => {
+      try {
+        const response = await fetch("/listing-facets", { signal, cache: "no-store" });
+        if (response.ok) {
+          const data = await response.json();
+          if (!signal.aborted) setFacets(data);
+        }
+      } catch {
+        // Keep available neighborhood and category options until the next refresh.
+      }
+    }, 300_000);
   }, []);
   useEffect(() => {
-    fetch("/scoring-scenarios")
-      .then((response) => (response.ok ? response.json() : { scenarios: [] }))
-      .then((payload) => setScenarios(payload.scenarios || []))
-      .catch(() => {});
-  }, []);
+    const controller = new AbortController();
+    fetch("/scoring-scenarios", { signal: controller.signal, headers: { accept: "application/json" } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const { scenarios } = await response.json();
+        if (!Array.isArray(scenarios)) throw new Error();
+        setScenarios(scenarios);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setScenarioListFailed(true);
+      });
+    return () => controller.abort();
+  }, [scenarioListAttempt]);
   const filtered = listings;
+  const assignments = useListingAssignments(filtered.map(item => item.token));
   const pageCount = Math.ceil(total / LISTINGS_PAGE_SIZE);
   const goToPage = (nextPage) => {
     setPagination({ page: nextPage, filterKey });
@@ -1406,6 +1137,8 @@ export default function ListingsPage() {
       !!maxRisk,
       scoreBand !== "all",
     ].filter(Boolean).length + amenities.length;
+  const optionCount = advancedFilterCount + districts.length
+    + Number(category !== "all") + Number(lifecycle !== "active") + Number(scenario !== "all");
   return (
     <div className="listings-page" dir="rtl">
       <style>{CATALOG_CSS}</style>
@@ -1430,11 +1163,17 @@ export default function ListingsPage() {
         <section className="listing-filters" aria-label="فیلتر آگهی‌ها">
           <div className="listing-filters__toolbar">
             <h2>فیلتر آگهی‌ها</h2>
-            <button className="listing-reset" type="button" onClick={reset}>
+            <button type="button" className="listing-filters__toggle" ref={filterToggleRef}
+              aria-expanded={mobileFiltersOpen} aria-controls="catalog-filter-options"
+              onClick={() => setMobileFiltersOpen((open) => !open)}>
+              <Icon name="sliders" size={17} />
+              {mobileFiltersOpen ? "بستن فیلترها" : "فیلترها"}
+              {optionCount > 0 && <span className="listing-filters__toggle-count">({formatNumber(optionCount)} فعال)</span>}
+            </button>
+            <button className="listing-reset" type="button" data-idle={!optionCount && !query} onClick={reset}>
               پاک‌کردن فیلترها
             </button>
           </div>
-          <VoiceFilterPanel onApply={applyVoiceFilters} resultCount={total} />
           <label
             className="listing-filter listing-filter--search"
             htmlFor="listing-search"
@@ -1462,52 +1201,56 @@ export default function ListingsPage() {
               placeholder="عنوان، محله یا شناسه آگهی"
             />
           </label>
-          <MultiSelectFilter
+          <div id="catalog-filter-options" className="listing-filters__options" data-expanded={mobileFiltersOpen}>
+          <VoiceFilterPanel onApply={applyVoiceFilters} resultCount={total} />
+          <SelectFilter
             id="district-filter"
             label="محله‌ها"
-            options={facets.districts}
-            values={districts}
+            className="listing-filter--district"
+            options={districtOptions}
+            value={districts}
             onChange={setDistricts}
+            multiple
+            searchable
+            placeholder="همه محله‌ها"
+            searchPlaceholder="جستجوی محله"
           />
           <SelectFilter
             id="category-filter"
             label="دسته"
             value={category}
             onChange={setCategory}
-          >
-            <option value="all">همه دسته‌ها</option>
-            {facets.categories.map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </SelectFilter>
+            options={categoryOptions}
+          />
           <SelectFilter
             id="lifecycle-filter"
             label="وضعیت انتشار"
             value={lifecycle}
             onChange={setLifecycle}
-          >
-            <option value="all">همه</option>
-            <option value="active">فعال</option>
-            <option value="not-seen">دیده‌نشده</option>
-            <option value="possibly-removed">احتمال حذف</option>
-            <option value="removed">حذف‌شده</option>
-          </SelectFilter>
+            options={lifecycleOptions}
+          />
           <SelectFilter
             id="scenario-filter"
             label="سناریوی مرتب‌سازی"
             value={scenario}
             onChange={setScenario}
-          >
-            <option value="all">امتیاز اصلی بازار</option>
-            {scenarios.map((item) => (
-              <option value={item.scenarioId} key={item.scenarioId}>{item.name}</option>
-            ))}
-          </SelectFilter>
+            options={scenarioOptions}
+            searchable
+          />
           <p className="scenario-filter-note">
             {scenario === "all"
               ? "فیلتر امتیاز بر اساس آخرین مدل فعال بازار اعمال می‌شود."
               : "نتایج با امتیاز سناریوی انتخاب‌شده دوباره محاسبه و از بیشترین امتیاز مرتب می‌شوند."}
           </p>
+          {scenarioListFailed && (
+            <div className="scenario-filter-note" role="alert">
+              دریافت فهرست سناریوها ناموفق بود.{" "}
+              <button type="button" onClick={() => {
+                setScenarioListFailed(false);
+                setScenarioListAttempt((attempt) => attempt + 1);
+              }}>تلاش دوباره</button>
+            </div>
+          )}
           {districts.length > 0 && <div className="listing-filter-chips" aria-label="محله‌های انتخاب‌شده">
             {districts.map((value) => <button type="button" key={value} onClick={() => setDistricts((current) => current.filter((item) => item !== value))}>{value}<span aria-hidden="true">×</span></button>)}
           </div>}
@@ -1547,34 +1290,21 @@ export default function ListingsPage() {
                 label="پوشش داده"
                 value={readiness}
                 onChange={setReadiness}
-              >
-                <option value="all">همه وضعیت‌ها</option>
-                <option value="scoring-ready">آماده امتیازدهی</option>
-                <option value="history-only">فقط سابقه</option>
-              </SelectFilter>
+                options={readinessOptions}
+              />
               <SelectFilter
                 id="advertiser-filter"
                 label="نوع آگهی‌دهنده"
                 value={advertiserType}
                 onChange={setAdvertiserType}
-              >
-                <option value="all">همه آگهی‌دهندگان</option>
-                <option value="personal">فایل شخصی</option>
-                <option value="real-estate-business">مشاور املاک</option>
-                <option value="unknown">نامشخص</option>
-              </SelectFilter>
+                options={advertiserOptions}
+              />
               <div className="listing-range-card">
                 <strong>{scenario === "all" ? "امتیاز اصلی بازار" : "امتیاز سناریوی انتخاب‌شده"}</strong>
                 <label>از<input inputMode="numeric" min="0" max="100" value={minScore} onChange={(event) => setMinScore(event.target.value)} placeholder="۰" /></label>
                 <label>تا<input inputMode="numeric" min="0" max="100" value={maxScore} onChange={(event) => setMaxScore(event.target.value)} placeholder="۱۰۰" /></label>
               </div>
-              <SelectFilter id="score-band-filter" label="رده امتیاز" value={scoreBand} onChange={setScoreBand}>
-                <option value="all">همه رده‌ها</option>
-                <option value="strong-value">ارزش قوی</option>
-                <option value="promising">امیدبخش</option>
-                <option value="fair">منصفانه</option>
-                <option value="weak-value">ضعیف</option>
-              </SelectFilter>
+              <SelectFilter id="score-band-filter" label="رده امتیاز" value={scoreBand} onChange={setScoreBand} options={scoreBandOptions} />
               <label className="listing-filter"><span>حداقل اطمینان</span><input inputMode="numeric" min="0" max="100" value={minConfidence} onChange={(event) => setMinConfidence(event.target.value)} placeholder="مثلاً ۶۰" /></label>
               <label className="listing-filter"><span>حداکثر ریسک</span><input inputMode="numeric" min="0" max="100" value={maxRisk} onChange={(event) => setMaxRisk(event.target.value)} placeholder="مثلاً ۳۰" /></label>
               <div className="listing-range-card">
@@ -1679,9 +1409,14 @@ export default function ListingsPage() {
               </fieldset>
             </div>
           </details>
+          <button type="button" className="listing-filters__show-results" onClick={() => {
+            setMobileFiltersOpen(false);
+            filterToggleRef.current?.focus();
+          }}>دیدن نتایج</button>
+          </div>
         </section>
         <div id="catalog-results" className="listing-results" role="status" aria-live="polite">
-          {loading ? "در حال دریافت نتایج" : error ? "دریافت نتایج ناموفق بود" : total > 0
+          {loading ? "در حال دریافت نتایج" : error && !error.showPrevious ? "دریافت نتایج ناموفق بود" : total > 0
             ? `نمایش ${formatNumber(page * LISTINGS_PAGE_SIZE + 1)} تا ${formatNumber(page * LISTINGS_PAGE_SIZE + filtered.length)} از ${formatNumber(total)} آگهی منطبق`
             : "آگهی منطبقی پیدا نشد"}
         </div>
@@ -1690,13 +1425,15 @@ export default function ListingsPage() {
         )}
         {error && (
           <div className="location-state location-state--error">
-            بارگذاری ناموفق بود: {error}
+            {error.showPrevious
+              ? "به‌روزرسانی انجام نشد. آخرین نتیجه نمایش داده می‌شود و به‌روزرسانی دوباره انجام خواهد شد."
+              : `بارگذاری ناموفق بود: ${error.message}`}
           </div>
         )}
-        {!loading && !error && (
+        {!loading && (!error || error.showPrevious) && (
           <section className="catalog-grid" aria-label="نتایج آگهی‌ها">
             {filtered.map((listing) => (
-              <ListingCard listing={listing} key={listing.token} />
+              <ListingCard listing={listing} key={listing.token} assignments={assignments} />
             ))}
             {!filtered.length && (
               <div className="catalog-empty">
@@ -1710,7 +1447,7 @@ export default function ListingsPage() {
             )}
           </section>
         )}
-        {!error && pageCount > 1 && (
+        {(!error || error.showPrevious) && pageCount > 1 && (
           <nav className="catalog-pagination" aria-label="صفحه‌بندی آگهی‌ها">
             <button type="button" disabled={loading || page === 0} onClick={() => goToPage(page - 1)}>
               صفحه قبل

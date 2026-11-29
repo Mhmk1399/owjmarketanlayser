@@ -11,14 +11,12 @@ colors:
   textSecondary: "#a39bb5"
 typography:
   sans:
-    fontFamily: '"Sahel", Tahoma, sans-serif'
+    fontFamily: '"Vazir", Tahoma, sans-serif'
   mono:
-    fontFamily: '"Sahel", Tahoma, sans-serif'
+    fontFamily: '"Vazir", Tahoma, sans-serif'
 rounded:
   DEFAULT: "14px"
 omitted:
-  - section: spacing
-    reason: "Existing page-specific spacing remains in styles.css and shared.jsx."
   - section: components
     reason: "This typography change retains the existing shared component implementations."
 ---
@@ -32,11 +30,15 @@ compare prices, and understand scoring evidence. The existing product register i
 a dense dark market dashboard with purple and teal accents, Persian labels, RTL
 content, and `fa-IR` numbers. Preserve the established shared shell and page layouts.
 
-Runtime CSS and shared components remain canonical; this document records their
-accepted visual decisions. The current user explicitly selected the bundled Sahel
-font for every screen and control.
+Runtime CSS and shared components define the interface. All dashboard screens
+and controls use the bundled Vazir font.
 
 ## Colors
+
+The Observatory app icon uses the folded teal roof from the Owj product family
+above three ascending white bars. Its browser, Apple and Android variants live in
+`dashboard/public/assets/owj-market-v1`. The maskable variants keep the mark
+inside the central safe circle and carry the plum background to the edge.
 
 The documented palette mirrors `T` in `dashboard/src/shared.jsx`. Purple denotes
 the primary brand and teal highlights information and actions. Existing semantic
@@ -45,12 +47,13 @@ status colors and page-specific chart colors remain defined in their runtime own
 ## Typography
 
 `dashboard/src/typography.css` owns `--font-family` and the local variable font
-face. It loads `next-persian-fonts/sahel/Sahel-VF.woff2` directly from the repository.
+face. It loads Vazir 30.1.0 from `dashboard/src/fonts/Vazir-Variable.woff2`.
+The font license ships with the dashboard at `/assets/Vazir-OFL.txt`.
 Vite emits the font into `public/assets`; `dashboard/index.html` preloads the same
 asset, and the API server serves it as `font/woff2`.
 
-The font family is `"Sahel", Tahoma, sans-serif`. Use the bundled variable weights
-from 400 through 900 and preserve existing sizes, weights, and line heights. The
+The font family is `"Vazir", Tahoma, sans-serif`. Use the bundled variable weights
+from 100 through 900 and preserve existing sizes, weights, and line heights. The
 shared CSS aliases `--sans` and `--mono` both resolve to `--font-family`, including
 numeric and technical text. Form controls and code elements inherit the font.
 Shared JSX and page-level styles consume the token instead of separate font stacks.
@@ -58,8 +61,17 @@ Do not add remote font imports or page-specific font families.
 
 ## Layout
 
-Retain the existing desktop navigation, responsive card/table layouts, content
-widths, and RTL reading order in `styles.css`, `shared.jsx`, and page components.
+The mobile content width, gutter, touch target and bottom navigation height are
+defined in `dashboard/src/mobileLayout.css`. Below 768px, main content fills the
+available width up to `--market-mobile-width` (30rem). Header, footer and dock
+share this measure and account for device safe areas. The dock links to listings,
+buyer matching and overview. Its More dialog includes the other four destinations.
+The desktop header retains the full navigation.
+
+Use the card and sorting controls on smaller screens. Form text is at least 1rem,
+and interactive targets occupy at least 44 by 44 CSS pixels. The viewport hook
+fits searchable selectors to the visible keyboard area and clears the dock while
+typing. Gallery and navigation dialogs can use the full screen.
 
 ## Elevation & Depth
 

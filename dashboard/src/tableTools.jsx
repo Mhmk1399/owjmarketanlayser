@@ -61,7 +61,7 @@ const TABLE_TOOL_CSS = `
     display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
     justify-content: space-between; width: 100%; min-width: 0;
     padding: 2px 0; margin: 0 0 15px; direction: rtl;
-    font-family: var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+    font-family: var(--font-family);
   }
   .owj-table-search {
     flex: 1 1 280px; min-width: 0; min-height: 48px;

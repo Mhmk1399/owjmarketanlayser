@@ -1,5 +1,8 @@
+import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
+import DynamicSelect from "./DynamicSelect.jsx";
+import { categoryLabel } from "./listingLabels.js";
 import { useEffect, useMemo, useState } from "react";
-import { AppFooter, AppHeader, injectGlobalCSS } from "./shared.jsx";
+import { AppFooter, AppHeader, formatMoney, Icon, injectGlobalCSS } from "./shared.jsx";
 
 const amenityLabels = {
   elevator: "آسانسور", parking: "پارکینگ", storage: "انباری", balcony: "بالکن",
@@ -16,30 +19,60 @@ const initialRequirement = {
 };
 
 const numberOrNull = (value) => value === "" ? null : Number(value);
-const formatNumber = (value) => Number.isFinite(Number(value))
+const formatNumber = (value) => value != null && Number.isFinite(Number(value))
   ? new Intl.NumberFormat("fa-IR").format(Number(value)) : "—";
 
-function SelectField({ label, value, onChange, children }) {
-  return <label className="buyer-field"><span>{label}</span><select value={value} onChange={onChange}>{children}</select></label>;
+function SelectField({ id, label, ...selectProps }) {
+  return (
+    <div className="buyer-field">
+      <label htmlFor={id}>{label}</label>
+      <DynamicSelect id={id} label={label} {...selectProps} />
+    </div>
+  );
 }
 
 function NumberField({ label, value, onChange, placeholder }) {
-  return <label className="buyer-field"><span>{label}</span><input inputMode="numeric" min="0" type="number" value={value} onChange={onChange} placeholder={placeholder} /></label>;
+  return <label className="buyer-field"><span>{label}</span><input inputMode="numeric" min="0" type="number" value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /></label>;
 }
 
-function MatchCard({ match }) {
+const matchReasonLabels = {
+  "price-close-to-demand": "قیمت متناسب با بودجه",
+  "area-close-to-demand": "متراژ متناسب با درخواست",
+  "financing-friendly-terms": "شرایط مناسب تأمین مالی",
+  "promising-market-score": "امتیاز مناسب بازار",
+};
+
+function matchReasonText(reason) {
+  if (reason.startsWith("optional-amenities:")) {
+    return reason.slice("optional-amenities:".length).split(",").map(key => amenityLabels[key] || key).join("، ");
+  }
+  return matchReasonLabels[reason] || reason.replaceAll("-", " ");
+}
+
+function MatchCard({ match, assignments }) {
   const { listing, marketScore } = match;
-  const image = listing.images?.[0];
+  const image = listing.images?.find(item => item?.thumbnailUrl || item?.url);
+  const [brokenImage, setBrokenImage] = useState("");
+  const imageUrl = image?.thumbnailUrl || image?.url;
+  const showImage = imageUrl && imageUrl !== brokenImage;
+  const detailsUrl = `/listing/${encodeURIComponent(listing.token)}`;
+  const rental = listing.subcategory?.startsWith("rent-") || listing.pricing?.deposit != null || listing.pricing?.rent != null;
   return <article className="buyer-result-card">
-    <div className="buyer-result-score" aria-label={`امتیاز تطبیق ${match.matchScore} از ۱۰۰`}>
-      <strong>{formatNumber(match.matchScore)}</strong><span>تطبیق</span>
-    </div>
-    <div className="buyer-result-image">
-      {image ? <img src={image.thumbnailUrl || image.url} alt={image.alt || listing.title} loading="lazy" /> : <span>بدون تصویر</span>}
-    </div>
-    <div className="buyer-result-copy">
-      <div className="buyer-result-heading"><div><small>{listing.neighborhood || "محله نامشخص"}</small><h2>{listing.title}</h2></div>
-        <strong>{formatNumber(listing.pricing?.price)} تومان</strong></div>
+    <header className="buyer-result-heading">
+      {showImage && <img className="buyer-result-image" src={imageUrl} alt={image.alt || ""} width="110" height="94"
+        loading="lazy" decoding="async" onError={() => setBrokenImage(imageUrl)} />}
+      <div className="buyer-result-identity">
+        <small><Icon name="location" size={14} />{listing.neighborhood || "محله نامشخص"}</small>
+        <h2><a href={detailsUrl}>{listing.title || "آگهی بدون عنوان"}</a></h2>
+      </div>
+      <div className="buyer-result-score" aria-label={`امتیاز تطبیق ${formatNumber(match.matchScore)} از ۱۰۰`}>
+        <strong>{formatNumber(match.matchScore)}</strong><span>تطبیق</span>
+      </div>
+    </header>
+    <div className="buyer-result-pricing">{rental ? <>
+      <div><span>ودیعه</span><strong>{formatMoney(listing.pricing?.deposit)}</strong></div>
+      <div><span>اجارهٔ ماهانه</span><strong>{formatMoney(listing.pricing?.rent)}</strong></div>
+    </> : <div><span>قیمت کل</span><strong>{formatMoney(listing.pricing?.price)}</strong></div>}</div>
       <dl className="buyer-result-facts">
         <div><dt>متراژ</dt><dd>{formatNumber(listing.property?.area)} متر</dd></div>
         <div><dt>اتاق</dt><dd>{formatNumber(listing.property?.rooms)}</dd></div>
@@ -47,9 +80,11 @@ function MatchCard({ match }) {
         <div><dt>امتیاز بازار</dt><dd>{formatNumber(marketScore?.recommendation)}</dd></div>
       </dl>
       <div className="buyer-result-reasons">
-        {match.reasons.length ? match.reasons.map((reason) => <span key={reason}>{reason.replaceAll("-", " ")}</span>) : <span>مطابق فیلترهای الزامی</span>}
+        {match.reasons.length ? match.reasons.map((reason) => <span key={reason}>{matchReasonText(reason)}</span>) : <span>مطابق فیلترهای الزامی</span>}
       </div>
-      <a href={`/listing/${listing.token}`}>مشاهده جزئیات آگهی</a>
+    <div className="buyer-result-actions">
+      <a href={detailsUrl}>مشاهده جزئیات آگهی <span aria-hidden="true">←</span></a>
+      <ListingAssignment token={listing.token} assignments={assignments} removed={listing.lifecycle?.status === "removed"} />
     </div>
   </article>;
 }
@@ -59,6 +94,7 @@ export default function BuyerMatchingPage() {
   const [options, setOptions] = useState({ propertyTypes: [], locations: [], amenities: [] });
   const [locationInput, setLocationInput] = useState("");
   const [matches, setMatches] = useState([]);
+  const assignments = useListingAssignments(matches.map(match => match.listing.token));
   const [summary, setSummary] = useState(null);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -80,7 +116,7 @@ export default function BuyerMatchingPage() {
     minRooms: numberOrNull(requirement.minRooms), maxBuildingAge: numberOrNull(requirement.maxBuildingAge),
   }), [requirement]);
 
-  const change = (key) => (event) => setRequirement((current) => ({ ...current, [key]: event.target.value }));
+  const change = (key) => (value) => setRequirement((current) => ({ ...current, [key]: value }));
   const toggleAmenity = (key, target) => setRequirement((current) => {
     const other = target === "requiredAmenities" ? "optionalAmenities" : "requiredAmenities";
     const exists = current[target].includes(key);
@@ -121,30 +157,58 @@ export default function BuyerMatchingPage() {
 
     <form className="buyer-form" onSubmit={(event) => { event.preventDefault(); void search(); }}>
       <section><h2>نوع معامله و بودجه</h2><div className="buyer-grid">
-        <SelectField label="نوع معامله" value={requirement.transactionType} onChange={change("transactionType")}><option value="buy">خرید</option><option value="rent">رهن و اجاره</option></SelectField>
-        <SelectField label="نوع ملک" value={requirement.propertyTypes[0] || ""} onChange={(event) => setRequirement((current) => ({ ...current, propertyTypes: event.target.value ? [event.target.value] : [] }))}>
-          <option value="">همه انواع</option>{options.propertyTypes.map((item) => <option key={item} value={item}>{item}</option>)}
-        </SelectField>
+        <SelectField
+          id="buyer-transaction" label="نوع معامله" value={requirement.transactionType}
+          onChange={change("transactionType")}
+          options={[{ value: "buy", label: "خرید" }, { value: "rent", label: "رهن و اجاره" }]}
+        />
+        <SelectField
+          id="buyer-property-type" label="نوع ملک" value={requirement.propertyTypes[0] || ""}
+          onChange={(value) => change("propertyTypes")(value ? [value] : [])}
+          options={[{ value: "", label: "همه انواع" }, ...options.propertyTypes.map((value) => ({ value, label: categoryLabel(value) }))]}
+          searchable
+        />
         {requirement.transactionType === "buy" ? <><NumberField label="حداقل قیمت" value={requirement.minPrice} onChange={change("minPrice")} placeholder="تومان" /><NumberField label="حداکثر قیمت" value={requirement.maxPrice} onChange={change("maxPrice")} placeholder="تومان" /></> : <>
           <NumberField label="حداقل ودیعه" value={requirement.minDeposit} onChange={change("minDeposit")} placeholder="تومان" /><NumberField label="حداکثر ودیعه" value={requirement.maxDeposit} onChange={change("maxDeposit")} placeholder="تومان" />
           <NumberField label="حداقل اجاره" value={requirement.minRent} onChange={change("minRent")} placeholder="تومان" /><NumberField label="حداکثر اجاره" value={requirement.maxRent} onChange={change("maxRent")} placeholder="تومان" /></>}
       </div></section>
 
-      <section><h2>موقعیت و مشخصات ملک</h2><div className="buyer-location-row"><label className="buyer-field"><span>افزودن محله</span><input list="buyer-locations" value={locationInput} onChange={(event) => setLocationInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addLocation(); } }} /></label><button type="button" onClick={addLocation}>افزودن</button></div>
-        <datalist id="buyer-locations">{options.locations.map((item) => <option value={item} key={item} />)}</datalist>
+      <section><h2>موقعیت و مشخصات ملک</h2><div className="buyer-location-row">
+        <SelectField
+          id="buyer-location" label="افزودن محله" value={locationInput} onChange={setLocationInput}
+          options={options.locations.map((value) => ({ value, label: value }))}
+          placeholder="نام محله را وارد یا انتخاب کنید" searchable allowCustom
+        />
+        <button type="button" onClick={addLocation}>افزودن</button>
+      </div>
         <div className="buyer-chips">{requirement.locations.map((item) => <button type="button" key={item} onClick={() => setRequirement((current) => ({ ...current, locations: current.locations.filter((value) => value !== item) }))}>{item}<span aria-hidden="true">×</span></button>)}</div>
         <div className="buyer-grid"><NumberField label="حداقل متراژ" value={requirement.minArea} onChange={change("minArea")} /><NumberField label="حداکثر متراژ" value={requirement.maxArea} onChange={change("maxArea")} /><NumberField label="حداقل اتاق" value={requirement.minRooms} onChange={change("minRooms")} /><NumberField label="حداکثر سن بنا" value={requirement.maxBuildingAge} onChange={change("maxBuildingAge")} /></div>
       </section>
 
       <section><h2>امکانات</h2><p className="buyer-help">هر امکان را می‌توانید الزامی یا ترجیحی کنید.</p><div className="buyer-amenities">{options.amenities.map((key) => <div key={key}><strong>{amenityLabels[key] || key}</strong><button type="button" className={requirement.requiredAmenities.includes(key) ? "is-active" : ""} onClick={() => toggleAmenity(key, "requiredAmenities")}>الزامی</button><button type="button" className={requirement.optionalAmenities.includes(key) ? "is-active is-optional" : ""} onClick={() => toggleAmenity(key, "optionalAmenities")}>ترجیحی</button></div>)}</div></section>
 
-      <section><h2>وضعیت تقاضا</h2><div className="buyer-grid"><SelectField label="فوریت" value={requirement.urgency} onChange={change("urgency")}><option value="low">کم</option><option value="normal">عادی</option><option value="high">زیاد</option><option value="immediate">فوری</option></SelectField><SelectField label="وضعیت تأمین مالی" value={requirement.financingStatus} onChange={change("financingStatus")}><option value="unknown">نامشخص</option><option value="ready">آماده</option><option value="needs_financing">نیازمند تأمین مالی</option><option value="not_ready">آماده نیست</option></SelectField></div></section>
+      <section><h2>وضعیت تقاضا</h2><div className="buyer-grid">
+        <SelectField
+          id="buyer-urgency" label="فوریت" value={requirement.urgency} onChange={change("urgency")}
+          options={[
+            { value: "low", label: "کم" }, { value: "normal", label: "عادی" },
+            { value: "high", label: "زیاد" }, { value: "immediate", label: "فوری" },
+          ]}
+        />
+        <SelectField
+          id="buyer-financing" label="وضعیت تأمین مالی" value={requirement.financingStatus} onChange={change("financingStatus")}
+          options={[
+            { value: "unknown", label: "نامشخص" }, { value: "ready", label: "آماده" },
+            { value: "needs_financing", label: "نیازمند تأمین مالی" }, { value: "not_ready", label: "آماده نیست" },
+          ]}
+        />
+      </div></section>
       {error && <p className="buyer-error" role="alert">خطا: {error}</p>}
       <div className="buyer-actions"><button type="submit" disabled={loading}>{loading ? "در حال جست‌وجو…" : "پیدا کردن فایل‌ها"}</button><button type="button" onClick={() => { setRequirement(initialRequirement); setMatches([]); setSummary(null); setCursor(null); }}>پاک کردن فرم</button></div>
     </form>
 
     <section className="buyer-results" aria-live="polite">
-      {matches.map((match) => <MatchCard key={match.listing.token} match={match} />)}
+      {matches.map((match) => <MatchCard key={match.listing.token} match={match} assignments={assignments} />)}
       {!loading && summary && !matches.length && <div className="buyer-empty"><h2>فایلی پیدا نشد</h2><p>محدوده بودجه، محله یا امکانات الزامی را کمی بازتر کنید.</p></div>}
       {cursor && <button className="buyer-load-more" type="button" disabled={loading} onClick={() => void search({ append: true })}>نمایش نتایج بیشتر</button>}
     </section>

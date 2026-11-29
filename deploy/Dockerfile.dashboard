@@ -3,7 +3,6 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY dashboard ./dashboard
-COPY next-persian-fonts/sahel ./next-persian-fonts/sahel
 RUN npm run dashboard:build
 
 FROM nginxinc/nginx-unprivileged:1.29-alpine

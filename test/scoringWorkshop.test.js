@@ -32,3 +32,24 @@ test("changing weights dynamically changes scores and ranking", () => {
   assert.equal(result.rows[0].token, "b");
   assert.equal(result.rows[0].scenario.rank, 1);
 });
+
+test("custom price weights retain the saved aggregate only for incomplete historical rows", () => {
+  const scores = { ...listings[0].scores, dealValue: 74 };
+  const legacy = { ...listings[0], scores: { ...scores, nearbyValue: null } };
+  const complete = { ...listings[1], scores };
+  const config = { ...LEGACY_SCORING_CONFIG, confidenceFloor: 100, riskPenalty: 0,
+    modelValue: 0, nearbyValue: 0, localPosition: 100 };
+  const result = calculateScenario([legacy, complete], config);
+  assert.deepEqual(result.rows.map(row => [row.token, row.scenario.dealValue, row.scenario.recommendation]), [
+    ["a", 74, 74], ["b", 70, 70],
+  ]);
+});
+
+test("a listing missing both its price inputs and aggregate does not receive a scenario rank", () => {
+  const missingPrice = { ...listings[0], neighborhood: "Missing", askingPricePerMeter: 50,
+    scores: { recommendation: 78, confidence: 90, risk: 0 } };
+  const result = calculateScenario([missingPrice, listings[1]]);
+  assert.deepEqual(result.rows.map(row => [row.token, row.scenario.rank]), [["b", 1]]);
+  assert.equal(result.histogram.reduce((total, bin) => total + bin.count, 0), 1);
+  assert.equal(Object.hasOwn(result.neighborhoods, "Missing"), false);
+});

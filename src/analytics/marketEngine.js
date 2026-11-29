@@ -144,16 +144,20 @@ export class LiveMarketEngine {
     this.spatialCellSizeMeters = spatialCellSizeMeters;
     this.models = new Map();
     this.seenFingerprints = {};
+    this.unsavedSamples = new Map();
+    this.modelWrite = Promise.resolve();
+    this.ingestQueue = Promise.resolve();
     this.updatedAt = null;
   }
 
-  async init() {
-    const saved = await this.store.readModelState();
+  async init({ reloadOnly = false } = {}) {
+    const saved = await this.store.readModelState({ authoritativeOnly: reloadOnly });
     if (
       saved?.schemaVersion === "1.0.0" &&
       saved.locationModelVersion === LOCATION_MODEL_VERSION &&
       saved.spatialCellSizeMeters === this.spatialCellSizeMeters
     ) {
+      this.models.clear();
       for (const [key, state] of Object.entries(saved.models || {})) {
         this.models.set(key, new OnlineRidgeModel(state));
       }
@@ -164,9 +168,10 @@ export class LiveMarketEngine {
         trainedObservations: Object.keys(this.seenFingerprints).length,
         locationModelVersion: LOCATION_MODEL_VERSION,
       });
-      return;
+      return true;
     }
 
+    if (reloadOnly) throw new Error("Could not reload a compatible active online model");
     this.models.clear();
     this.seenFingerprints = {};
     for (const listing of this.store.getListings()) this.updateModels(listing);
@@ -201,9 +206,27 @@ export class LiveMarketEngine {
     return false;
   }
 
-  async ingest(listing) {
+  ingest(listing) {
+    this.ingestQueue = this.ingestQueue.catch(() => {}).then(() => this.ingestListing(listing));
+    return this.ingestQueue;
+  }
+
+  async ingestListing(listing) {
     const modelUpdated = this.updateModels(listing);
-    if (modelUpdated) await this.persistModelState();
+    const fingerprint = `${listing.token}:${listing.contentFingerprint}`;
+    if (modelUpdated) this.unsavedSamples.set(fingerprint, listing);
+    if (this.unsavedSamples.size) {
+      try {
+        await this.persistModelState({ incremental: true });
+      } catch (error) {
+        if (error.code !== "online-model-conflict") throw error;
+        await this.init({ reloadOnly: true });
+        for (const [key, sample] of this.unsavedSamples) {
+          if (!this.updateModels(sample)) this.unsavedSamples.delete(key);
+        }
+        if (this.unsavedSamples.size) await this.persistModelState({ incremental: true });
+      }
+    }
     const analysis = this.analyzeListing(listing);
     this.logger.info("analytics.listing.updated", "Live coordinate analytics updated", {
       token: listing.token,
@@ -513,15 +536,27 @@ export class LiveMarketEngine {
     };
   }
 
-  async persistModelState() {
-    await this.store.saveModelState({
-      schemaVersion: "1.0.0",
-      locationModelVersion: LOCATION_MODEL_VERSION,
-      spatialCellSizeMeters: this.spatialCellSizeMeters,
-      updatedAt: this.updatedAt,
-      models: Object.fromEntries([...this.models.entries()].map(([key, model]) => [key, model.toJSON()])),
-      seenFingerprints: this.seenFingerprints,
-    });
+  async persistModelState({ incremental = false } = {}) {
+    const save = async () => {
+      const samples = new Map(this.unsavedSamples);
+      if (incremental && !samples.size) return;
+      const changes = incremental ? {
+        modelKeys: [...new Set(["global:sale", ...Array.from(samples.values(), (item) =>
+          modelKeyFor(item, this.spatialCellSizeMeters))].filter(Boolean))],
+        fingerprints: [...samples.keys()],
+      } : null;
+      await this.store.saveModelState({
+        schemaVersion: "1.0.0",
+        locationModelVersion: LOCATION_MODEL_VERSION,
+        spatialCellSizeMeters: this.spatialCellSizeMeters,
+        updatedAt: this.updatedAt,
+        models: structuredClone(Object.fromEntries([...this.models.entries()].map(([key, model]) => [key, model.toJSON()]))),
+        seenFingerprints: { ...this.seenFingerprints },
+      }, changes);
+      for (const key of samples.keys()) this.unsavedSamples.delete(key);
+    };
+    this.modelWrite = this.modelWrite.catch(() => {}).then(save);
+    await this.modelWrite;
   }
 }
 

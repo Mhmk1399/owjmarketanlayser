@@ -2,6 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDashboardPayload } from "../src/api/dashboard.js";
 
+test("a current run without completeness cannot inherit a previous search's complete result", () => {
+  const payload = buildDashboardPayload({ crawl: { status: "completed", runId: "new" },
+    analyticsDocument: { searchDiagnostics: { runId: "old", totalUniqueTokens: 10, partitions: [{ target: 20 }],
+      completeness: { status: "complete", areaCoverage: 100 } } } });
+  assert.deepEqual(payload.crawl.completeness, {});
+  assert.equal(payload.crawl.discovered, 0);
+  assert.equal(payload.areaCoverage.total, 0);
+});
+
 function listing(token, accuracy, overrides = {}) {
   return {
     token,
@@ -23,6 +32,7 @@ test("dashboard summary exposes actionable crawl and data-quality metrics", () =
     now: "2026-08-19T00:00:00.000Z",
     crawl: {
       status: "completed",
+      runId: "dashboard-run",
       startedAt: "2026-08-18T21:00:00.000Z",
       endedAt: "2026-08-18T23:00:00.000Z",
       areasTotal: 2,
@@ -50,6 +60,7 @@ test("dashboard summary exposes actionable crawl and data-quality metrics", () =
       },
       spatialAreas: [{ published: true }, { published: false }],
       searchDiagnostics: {
+        runId: "dashboard-run",
         queue: { targetCandidates: 20 },
         partitions: [
           { area: { id: 1, name: "الف", slug: "a" }, target: 10, discovered: 10, shortfall: 0 },

@@ -28,6 +28,7 @@ export const config = {
   port: integer(process.env.ANALYTICS_PORT, 4567, 1, 65535),
   mongoUri: process.env.MONGODB_URI || null,
   mongoDbName: process.env.MONGODB_DB_NAME || "owj_market_analytics",
+  catalogExcludedListingTokens: list(process.env.CATALOG_EXCLUDED_LISTING_TOKENS),
   mongoAutoIndex: bool(process.env.MONGODB_AUTO_INDEX, false),
   mongoRetry: {
     attempts: integer(process.env.MONGODB_RETRY_ATTEMPTS, 5, 1, 20),

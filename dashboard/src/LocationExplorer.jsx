@@ -1,4 +1,5 @@
 "use client";
+import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -33,7 +34,7 @@ const LOCATION_CSS = `
     background: #f7f8fa;
     color: #202127;
     direction: rtl;
-    font-family: var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+    font-family: var(--font-family);
     font-size: 14px;
     line-height: 1.8;
     -webkit-font-smoothing: antialiased;
@@ -238,7 +239,7 @@ const LOCATION_CSS = `
   }
   .owj-location-page .score-distribution__head small {
     font-size: 11px;
-    color: #858994;
+    color: var(--market-muted-on-light);
   }
   .owj-location-page .score-distribution__bar {
     width: 100%;
@@ -345,7 +346,7 @@ const LOCATION_CSS = `
   }
   .owj-location-page .location-search input::placeholder {
     opacity: 1;
-    color: #8b909a;
+    color: var(--market-muted-on-light);
     font-size: 13px;
   }
   .owj-location-page .sr-only {
@@ -434,7 +435,7 @@ const LOCATION_CSS = `
   .owj-location-page .place-card__slug {
     font-size: 11px;
     font-weight: 500;
-    color: #9499a3;
+    color: var(--market-muted-on-light);
     text-align: right;
     max-width: 100%;
     direction: ltr;
@@ -528,21 +529,29 @@ const LOCATION_CSS = `
     min-width: 0;
     min-height: 108px;
     padding: 19px 22px;
-    background: #fff;
-    border: 1px solid #e9ebef;
-    border-radius: 16px;
-    transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+    border-radius: inherit;
+    color: #1a3029;
   }
-  .owj-location-page .location-listing:hover {
-    border-color: #d9c8e4;
-    transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(27,28,37,.04);
+  .owj-location-page .location-listing-card {
+    background: #fff;
+    border: 1px solid #d9e4df;
+    border-radius: 16px;
+    box-shadow: 0 3px 14px #102e280b;
+  }
+  .owj-location-page .location-listing:hover h3 { color: #0c6856; text-decoration: underline; }
+  .owj-location-page .location-listing:focus-visible { outline: 2px solid #14745f; outline-offset: 2px; }
+  .owj-location-page .location-listing-card > .owj-assignment {
+    padding: 9px 18px;
+    margin: 0;
+    border-top: 1px solid #dce8e1;
+    border-radius: 0 0 16px 16px;
+    background: #f7faf8;
   }
   .owj-location-page .location-listing > div { min-width: 0; }
   .owj-location-page .location-listing__main h3 {
     margin: 0 0 8px;
     color: #202127;
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 800;
     line-height: 1.7;
     overflow-wrap: anywhere;
@@ -553,7 +562,7 @@ const LOCATION_CSS = `
     flex-wrap: wrap;
     gap: 5px;
     margin: 0;
-    color: #747985;
+    color: var(--market-muted-on-light);
     font-size: 12px;
     line-height: 1.8;
     overflow-wrap: anywhere;
@@ -569,13 +578,13 @@ const LOCATION_CSS = `
   .owj-location-page .location-listing__prices strong {
     font-size: 16px;
     font-weight: 900;
-    color: #202127;
+    color: #164d40;
     line-height: 1.6;
     overflow-wrap: anywhere;
   }
   .owj-location-page .location-listing__prices span {
     font-size: 12px;
-    color: #777c87;
+    color: var(--market-muted-on-light);
     line-height: 1.75;
     overflow-wrap: anywhere;
   }
@@ -597,8 +606,8 @@ const LOCATION_CSS = `
     min-height: 48px;
     padding: 8px 4px;
     border-radius: 11px;
-    background: #f4eef8;
-    color: #66308d;
+    background: #e6f3ec;
+    color: #155641;
     font-size: 17px;
     line-height: 1.45;
     font-weight: 900;
@@ -656,7 +665,7 @@ const LOCATION_CSS = `
     .owj-location-page .place-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .owj-location-page .score-distribution__legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   }
-  @media (max-width: 700px) {
+  @media (max-width: 767px) {
     .owj-location-page .location-main { padding: 19px 16px 52px; }
     .owj-location-page .breadcrumbs { margin-bottom: 9px; font-size: 11px; }
     .owj-location-page .location-hero {
@@ -780,6 +789,7 @@ export default function LocationExplorer({ slug = "iran" }) {
   const [error, setError] = useState(null);
   const [query, setQuery] = useState("");
   const [areaJobs, setAreaJobs] = useState({});
+  const assignments = useListingAssignments((data?.listings || []).map(item => item.token));
 
   const refreshLocation = useCallback(async (signal) => {
     const response = await fetch(`/locations/${encodeURIComponent(slug)}`, {
@@ -1089,34 +1099,36 @@ export default function LocationExplorer({ slug = "iran" }) {
 
               <div className="location-listings">
                 {data.listings.map((item) => (
-                  <a
-                    className="location-listing"
-                    href={`/listing/${item.token}`}
-                    key={item.token}
-                  >
-                    <div className="location-listing__main">
-                      <h3>{persianDigits(item.title)}</h3>
-                      <p>
-                        <Icon name="location" size={14} />
-                        {persianDigits(
-                          item.resolvedLocation?.name ||
-                            item.neighborhood ||
-                            "مکان نامشخص",
-                        )}{" "}
-                        · {formatNumber(item.area)} متر
-                      </p>
-                    </div>
-                    <div className="location-listing__prices">
-                      <strong>{formatMoney(item.price)}</strong>
-                      <span>{formatMoney(item.pricePerMeter)} / متر</span>
-                    </div>
-                    <div className="location-listing__score-wrap">
-                      <span>امتیاز</span>
-                      <b className="location-score">
-                        {item.score === null ? "—" : formatNumber(item.score)}
-                      </b>
-                    </div>
-                  </a>
+                  <article className="location-listing-card" key={item.token}>
+                    <a
+                      className="location-listing"
+                      href={`/listing/${item.token}`}
+                    >
+                      <div className="location-listing__main">
+                        <h3>{persianDigits(item.title)}</h3>
+                        <p>
+                          <Icon name="location" size={14} />
+                          {persianDigits(
+                            item.resolvedLocation?.name ||
+                              item.neighborhood ||
+                              "مکان نامشخص",
+                          )}{" "}
+                          · {formatNumber(item.area)} متر
+                        </p>
+                      </div>
+                      <div className="location-listing__prices">
+                        <strong>{formatMoney(item.price)}</strong>
+                        <span>{formatMoney(item.pricePerMeter)} / متر</span>
+                      </div>
+                      <div className="location-listing__score-wrap">
+                        <span>امتیاز</span>
+                        <b className="location-score">
+                          {item.score === null ? "—" : formatNumber(item.score)}
+                        </b>
+                      </div>
+                    </a>
+                    <ListingAssignment token={item.token} assignments={assignments} removed={item.lifecycle?.status === "removed"} />
+                  </article>
                 ))}
                 {!data.listings.length && (
                   <div className="location-empty">

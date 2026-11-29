@@ -1,4 +1,6 @@
 "use client";
+import DynamicSelect from "./DynamicSelect.jsx";
+import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 
 /**
  * OWJ Scoring Workshop — presentation and responsive UX update.
@@ -8,17 +10,15 @@
  * All page CSS is embedded below; no external stylesheet is required.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AppFooter,
   AppHeader,
-  ErrorPage,
   formatMoney,
   formatNumber,
   formatTime,
   Icon,
-  LoadingPage,
   T,
 } from "./shared.jsx";
 
@@ -35,7 +35,7 @@ const WORKSHOP_CSS = `
 .workshop-page {
   --wk-ink: #202127;
   --wk-muted: #636a75;
-  --wk-faint: #777e89;
+  --wk-faint: var(--market-muted-on-light);
   --wk-border: #e8ebef;
   --wk-soft: #f7f8fa;
   --wk-primary: #66308d;
@@ -46,7 +46,7 @@ const WORKSHOP_CSS = `
   min-height: 100vh;
   overflow-x: clip;
   text-align: right;
-  font: 400 14px/1.8 var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+  font: 400 14px/1.8 var(--font-family);
   -webkit-font-smoothing: antialiased;
 }
 .workshop-page, .workshop-page *, .workshop-page *::before, .workshop-page *::after {box-sizing:border-box;}
@@ -123,7 +123,7 @@ const WORKSHOP_CSS = `
 .workshop-control__head {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:5px;}
 .workshop-control__head label {font-weight:850;color:#282b33;font-size:12px;line-height:1.7;min-width:0;}
 .workshop-control__head output {font-weight:850;font-size:12px;color:#66308d;background:#f3ecf8;padding:4px 10px;border-radius:9px;white-space:nowrap;}
-.workshop-control > p {font-size:12px;line-height:1.95;color:#777d88;margin-bottom:10px;}
+.workshop-control > p {font-size:12px;line-height:1.95;color:var(--market-muted-on-light);margin-bottom:10px;}
 .workshop-control__inputs {display:flex;align-items:center;gap:14px;min-width:0;}
 .workshop-control__inputs input[type=range] {
   flex:1;min-width:0;min-height:40px;cursor:pointer;border:0;background:transparent;
@@ -148,7 +148,7 @@ const WORKSHOP_CSS = `
   font-variant-numeric:tabular-nums;
 }
 .workshop-control__inputs input[type=number]:focus {border-color:#66308d;}
-.scenario-save-form {border-color:#e4dce9;}
+.scenario-save-form {border-color:#e4dce9;scroll-margin-top:125px;}
 .scenario-save-form > label {display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:750;color:#343941;margin-bottom:13px;}
 .scenario-save-form input,.scenario-save-form textarea {
   width:100%;border:1px solid #e1e4ea;border-radius:11px;
@@ -156,7 +156,7 @@ const WORKSHOP_CSS = `
   font-size:13px;font-weight:500;resize:vertical;
 }
 .scenario-save-form textarea {min-height:84px;}
-.scenario-save-form :is(input,textarea)::placeholder {color:#989ca6;}
+.scenario-save-form :is(input,textarea)::placeholder {color:var(--market-muted-on-light);}
 .workshop-copy {
   display:inline-flex;justify-content:center;align-items:center;text-align:center;
   width:100%;min-height:49px;border:1px solid #dedfe4;border-radius:12px;
@@ -169,12 +169,17 @@ const WORKSHOP_CSS = `
 .workshop-copy:disabled {opacity:.48;cursor:not-allowed;}
 .scenario-save-status {color:#176b55;font-size:12px;line-height:1.9;margin-top:10px !important;overflow-wrap:anywhere;}
 .scenario-save-status:empty {display:none;}
-.saved-scenario-list {border-top:1px solid #eef0f2;margin-top:14px;padding-top:10px;display:flex;flex-direction:column;gap:8px;}
+.scenario-save-status.is-error {color:#9f3137;}
+.workshop-saved-scenarios {border-top:1px solid #eef0f2;margin-top:16px;padding-top:14px;scroll-margin-top:125px;}
+.workshop-saved-scenarios h3 {font-size:14px;color:var(--wk-ink);margin-bottom:8px;}
+.workshop-saved-scenarios > p {font-size:12px;color:var(--wk-muted);}
+.scenario-save-status a {color:#66308d;text-decoration:underline;text-underline-offset:3px;}
+.saved-scenario-list {display:flex;flex-direction:column;gap:8px;max-height:26rem;overflow-y:auto;}
 .saved-scenario-list article {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid #eaedf0;border-radius:11px;min-width:0;background:#fcfcfd;}
-.saved-scenario-list article button {background:transparent;border:0;padding:0;display:flex;flex-direction:column;align-items:flex-start;text-align:right;gap:2px;cursor:pointer;flex:1;min-width:0;}
-.saved-scenario-list article button b {font-size:12px;overflow-wrap:anywhere;}
+.saved-scenario-list article button {background:transparent;border:0;padding:0;min-height:44px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:right;gap:2px;cursor:pointer;flex:1;min-width:0;}
+.saved-scenario-list article button b {font-size:12px;color:var(--wk-ink);overflow-wrap:anywhere;}
 .saved-scenario-list article button small {font-size:10px;color:var(--wk-faint);}
-.saved-scenario-list article a {flex:none;font-size:11px;color:#66308d;font-weight:800;}
+.saved-scenario-list article a {flex:none;display:inline-flex;align-items:center;min-height:44px;font-size:12px;color:#66308d;font-weight:800;}
 .workshop-live {border:1px solid #d8f0e8;color:#126c5d;background:#edf9f5;padding:11px 13px;border-radius:11px;text-align:center;font-size:12px;font-weight:650;}
 .workshop-warning {border-radius:14px;padding:14px 16px;color:#9d5025;background:#fff4e8;border:1px solid #fae4ca;font-size:12px;font-weight:750;}
 .workshop-guide {border-color:#e3e9ed;}
@@ -313,7 +318,8 @@ const WORKSHOP_CSS = `
   .workshop-accordion {padding:0;}
   .workshop-stats {grid-template-columns:repeat(4,minmax(0,1fr));}
 }
-@media (max-width:700px) {
+@media (max-width:767px) {
+  .workshop-page .scenario-save-form :is(input,textarea),.workshop-page .workshop-control__inputs input[type=number],.workshop-page .neighborhood-score-grid input {font-size:16px;}
   .workshop-main {padding:17px 14px 72px;}
   .workshop-hero {padding:23px 21px;grid-template-columns:1fr;gap:17px;border-radius:18px;}
   .workshop-hero h1 {font-size:24px;line-height:1.5;}
@@ -341,16 +347,17 @@ const WORKSHOP_CSS = `
   .neighborhood-score-grid {grid-template-columns:1fr;max-height:470px;}
   .workshop-table-wrap {display:none;}
   .workshop-page .workshop-mobile-sort {display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding-bottom:10px;}
-  .workshop-mobile-sort label {display:flex;align-items:center;gap:9px;flex:1;min-width:0;font-size:11px;font-weight:750;color:#676e78;}
-  .workshop-mobile-sort select {flex:1;min-width:0;min-height:44px;border:1px solid #e0e3e8;border-radius:10px;padding:8px 10px;background:#fff;color:#2d3137;font-size:12px;font-weight:750;}
-  .workshop-mobile-sort button {border:1px solid #e0e3e8;background:#f8f9fa;color:#42474f;border-radius:10px;min-height:44px;padding:8px 11px;cursor:pointer;font-size:12px;font-weight:800;}
+  .workshop-mobile-sort > div {display:grid;gap:5px;flex:1;min-width:0;}
+  .workshop-mobile-sort label {font-size:11px;font-weight:750;color:#676e78;}
+  .workshop-mobile-sort > button {align-self:end;border:1px solid #e0e3e8;background:#f8f9fa;color:#42474f;border-radius:10px;min-height:44px;padding:8px 11px;cursor:pointer;font-size:12px;font-weight:800;}
   .workshop-page .workshop-mobile-ranking {display:flex;flex-direction:column;gap:10px;}
-  .wk-rank-card {padding:14px;border:1px solid #e9ebef;border-radius:13px;background:#fcfcfd;min-width:0;}
+  .wk-rank-card {padding:16px;border:1px solid #d8e4dd;border-radius:16px;background:#fff;box-shadow:0 3px 14px #102e280a;min-width:0;}
   .wk-rank-card__top {display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:11px;min-width:0;}
   .wk-rank-card__identity {min-width:0;flex:1;}
-  .wk-rank-card__identity > a {display:block;color:#24262d;font-size:13px;font-weight:850;line-height:1.9;overflow-wrap:anywhere;}
-  .wk-rank-card__identity > small {display:block;color:#757d85;font-size:11px;line-height:1.8;}
-  .wk-rank-card__rank {border-radius:9px;background:#f4eef8;color:#66308d;padding:5px 9px;font-size:13px;font-weight:900;white-space:nowrap;}
+  .wk-rank-card__identity > a {display:block;color:#1c352d;font-size:16px;font-weight:800;line-height:1.7;overflow-wrap:anywhere;}
+  .wk-rank-card__identity > small {display:block;color:#52665f;font-size:12px;line-height:1.8;}
+  .wk-rank-card__identity > strong {display:block;color:#154c40;font-size:15px;margin-top:3px;}
+  .wk-rank-card__rank {border-radius:9px;background:#e6f3ec;color:#165d48;padding:5px 9px;font-size:13px;font-weight:850;white-space:nowrap;}
   .wk-rank-card__score {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px;border:1px solid #e9eef0;background:#f5f8f8;border-radius:10px;margin-bottom:10px;}
   .wk-rank-card__score > span {display:flex;flex-direction:column;gap:2px;font-size:11px;color:#747a82;}
   .wk-rank-card__score strong {font-size:20px;font-weight:900;line-height:1.4;}
@@ -363,7 +370,7 @@ const WORKSHOP_CSS = `
   .wk-rank-card__metrics span {font-size:11px;color:#7c818a;}
   .wk-rank-card__metrics b {font-size:13px;color:#30343c;font-weight:850;}
   .wk-rank-card__breakdown {border:1px solid #e8e9ef;border-radius:10px;margin-top:10px;background:#fff;}
-  .wk-rank-card__breakdown > summary {cursor:pointer;list-style:none;min-height:42px;padding:9px 12px;color:#66308d;font-size:11px;font-weight:800;}
+  .wk-rank-card__breakdown > summary {cursor:pointer;list-style:none;min-height:44px;padding:9px 12px;color:#195e4d;font-size:12px;font-weight:750;}
   .wk-rank-card__breakdown > summary::-webkit-details-marker {display:none;}
   .wk-rank-card__breakdown > summary:before {content:"+";display:inline-block;margin-left:7px;font-size:15px;}
   .wk-rank-card__breakdown[open] > summary:before {content:"−";}
@@ -432,6 +439,7 @@ function Control({
   unit = "٪",
   signed = false,
 }) {
+  const [numberDraft, setNumberDraft] = useState(null);
   const shownValue = `${signed && value > 0 ? "+" : ""}${formatNumber(value)}${unit ? ` ${unit}` : ""}`;
   const visualFill =
     max === min
@@ -466,10 +474,17 @@ function Control({
           min={min}
           max={max}
           step={step}
-          value={value}
-          onChange={(event) =>
-            onChange(Math.max(min, Math.min(max, Number(event.target.value))))
-          }
+          value={numberDraft ?? value}
+          onChange={(event) => {
+            const { value: raw, valueAsNumber: number } = event.currentTarget;
+            setNumberDraft(raw);
+            if (Number.isFinite(number) && number >= min && number <= max) onChange(number);
+          }}
+          onBlur={(event) => {
+            const number = event.currentTarget.valueAsNumber;
+            if (Number.isFinite(number)) onChange(Math.max(min, Math.min(max, number)));
+            setNumberDraft(null);
+          }}
         />
       </div>
     </div>
@@ -506,9 +521,17 @@ function Distribution({ histogram }) {
   );
 }
 
+function workshopRequestError(response, payload) {
+  if (response.status === 401) return "نشست ورود شما منقضی شده است. دوباره وارد شوید.";
+  if (response.status === 403) return "حساب شما مجوز این عملیات را ندارد.";
+  if (payload?.error === "mongodb-required") return "اتصال به پایگاه داده سناریوها در دسترس نیست.";
+  return payload?.message || `سرویس پاسخ معتبر نداد (کد ${persianDigits(response.status)}).`;
+}
+
 export default function ScoringWorkshopPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [previewRequest, setPreviewRequest] = useState(0);
   const [config, setConfig] = useState(() => {
     try {
       return {
@@ -522,38 +545,58 @@ export default function ScoringWorkshopPage() {
   const [copyStatus, setCopyStatus] = useState("");
   const [scenarioName, setScenarioName] = useState("");
   const [scenarioDescription, setScenarioDescription] = useState("");
-  const [savedScenarios, setSavedScenarios] = useState([]);
+  const [savedScenarios, setSavedScenarios] = useState(null);
+  const [scenarioListError, setScenarioListError] = useState("");
+  const [listRequest, setListRequest] = useState(0);
+  const saveInFlight = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [saveStatus, setSaveStatus] = useState("");
+  const [saveStatus, setSaveStatus] = useState(null);
   const [mobileTab, setMobileTab] = useState("settings");
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/score-workshop-data", { signal: controller.signal })
-      .then((response) =>
-        response.ok
-          ? response.json()
-          : Promise.reject(
-              new Error(`Server returned HTTP ${response.status}`),
-            ),
-      )
-      .then(setData)
+    setError("");
+    setData(null);
+    fetch("/score-workshop-data", { signal: controller.signal, headers: { accept: "application/json" } })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null);
+        if (response.status === 404 && payload?.error === "scores-not-generated") {
+          return { listings: [], total: 0, scoringVersion: null };
+        }
+        if (!response.ok || !Array.isArray(payload?.listings)) throw new Error(workshopRequestError(response, payload));
+        return payload;
+      })
+      .then((payload) => { if (!controller.signal.aborted) setData(payload); })
       .catch((caught) => {
-        if (caught.name !== "AbortError") setError(caught.message);
+        if (!controller.signal.aborted) setError(caught.message);
       });
     return () => controller.abort();
-  }, []);
+  }, [previewRequest]);
   useEffect(() => {
-    fetch("/scoring-scenarios", { headers: { accept: "application/json" } })
-      .then((response) =>
-        response.ok
-          ? response.json()
-          : Promise.reject(new Error(`HTTP ${response.status}`)),
-      )
-      .then((payload) => setSavedScenarios(payload.scenarios || []))
-      .catch(() => {});
-  }, []);
+    const controller = new AbortController();
+    setScenarioListError("");
+    fetch("/scoring-scenarios", { signal: controller.signal, cache: "no-store", headers: { accept: "application/json" } })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !Array.isArray(payload?.scenarios)) throw new Error(workshopRequestError(response, payload));
+        if (controller.signal.aborted) return;
+        setSavedScenarios((current) => {
+          // A create may finish while this snapshot is still in flight.
+          if (!current) return payload.scenarios;
+          const ids = new Set(current.map((item) => item.scenarioId));
+          return [...current, ...payload.scenarios.filter((item) => !ids.has(item.scenarioId))];
+        });
+      })
+      .catch((caught) => {
+        if (!controller.signal.aborted) setScenarioListError(caught.message);
+      });
+    return () => controller.abort();
+  }, [listRequest]);
   useEffect(() => {
-    localStorage.setItem("owj-scoring-workshop", JSON.stringify(config));
+    try {
+      localStorage.setItem("owj-scoring-workshop", JSON.stringify(config));
+    } catch {
+      // Private browsing may disable local drafts; database saves still work.
+    }
   }, [config]);
   const scenario = useMemo(
     () => calculateScenario(data?.listings || [], config),
@@ -576,6 +619,7 @@ export default function ScoringWorkshopPage() {
     initialSort: { key: "rank", direction: "asc" },
   });
   const shownRows = rankingTable.rows.slice(0, 100);
+  const assignments = useListingAssignments(shownRows.map(row => row.token));
   const thresholdsValid =
     config.strongThreshold > config.promisingThreshold &&
     config.promisingThreshold > config.fairThreshold;
@@ -594,7 +638,7 @@ export default function ScoringWorkshopPage() {
   const copyConfiguration = async () => {
     const payload = JSON.stringify(
       {
-        scoringVersion: data.scoringVersion,
+        scoringVersion: data?.scoringVersion || null,
         savedAt: new Date().toISOString(),
         config,
       },
@@ -611,9 +655,11 @@ export default function ScoringWorkshopPage() {
   };
   const saveScenario = async (event) => {
     event.preventDefault();
-    if (!scenarioName.trim() || !thresholdsValid) return;
+    const name = scenarioName.trim();
+    if (saveInFlight.current || name.length < 2 || !thresholdsValid) return;
+    saveInFlight.current = true;
     setSaving(true);
-    setSaveStatus("");
+    setSaveStatus(null);
     try {
       const response = await fetch("/scoring-scenarios", {
         method: "POST",
@@ -622,31 +668,31 @@ export default function ScoringWorkshopPage() {
           "content-type": "application/json",
         },
         body: JSON.stringify({
-          name: scenarioName.trim(),
+          name,
           description: scenarioDescription.trim(),
           config,
         }),
       });
-      const payload = await response.json();
-      if (!response.ok)
-        throw new Error(
-          payload.message || payload.error || `HTTP ${response.status}`,
-        );
-      setSavedScenarios((current) => [payload, ...current]);
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.scenarioId || !payload.name || !payload.config)
+        throw new Error(workshopRequestError(response, payload));
+      setSavedScenarios((current) => [payload, ...(current ?? []).filter((item) => item.scenarioId !== payload.scenarioId)]);
       setScenarioName("");
       setScenarioDescription("");
-      setSaveStatus(
-        "سناریو در پایگاه داده ذخیره شد و اکنون در فهرست آگهی‌ها قابل استفاده است.",
-      );
+      setSaveStatus({ message: `سناریوی «${payload.name}» ذخیره شد.` });
     } catch (caught) {
-      setSaveStatus(`ذخیره سناریو ناموفق بود: ${caught.message}`);
+      setSaveStatus({ error: true, message: `ذخیره سناریو تأیید نشد. ${caught.message}` });
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   };
-  if (!data && !error)
-    return <LoadingPage message="در حال آماده‌سازی کارگاه امتیازدهی" />;
-  if (error) return <ErrorPage message={error} />;
+  const hasPreview = scenario.rows.length > 0;
+  const missingPriceCount = (data?.listings.length ?? 0) - scenario.rows.length;
+  let previewStatus = "در حال دریافت فایل‌های امتیازدهی‌شده…";
+  if (error) previewStatus = `دریافت پیش‌نمایش ممکن نشد. ${error}`;
+  else if (data && !hasPreview && missingPriceCount) previewStatus = "برای رتبه‌بندی این فایل‌ها ابتدا باید امتیاز قیمت آن‌ها محاسبه شود.";
+  else if (data && !hasPreview) previewStatus = "هنوز فایلی برای پیش‌نمایش امتیازدهی نشده است.";
   return (
     <div className="workshop-page" dir="rtl">
       <style>{WORKSHOP_CSS}</style>
@@ -660,15 +706,15 @@ export default function ScoringWorkshopPage() {
             <h1>آزمایش و تنظیم امتیاز آگهی‌ها</h1>
             <p>
               سهم هر بخش و اثر هر ویژگی را همراه مدیر تغییر دهید و نتیجه را همان
-              لحظه روی امتیاز و رتبه آگهی‌ها ببینید. تغییرهای این صفحه
-              آزمایشی‌اند و اطلاعات اصلی را عوض نمی‌کنند.
+              لحظه روی امتیاز و رتبه آگهی‌ها ببینید. برای استفاده در فهرست
+              آگهی‌ها، تنظیم‌ها را با یک نام ذخیره کنید.
             </p>
           </div>
           <aside>
             <span>نسخه داده</span>
-            <strong>{data.scoringVersion}</strong>
+            <strong>{data?.scoringVersion || "—"}</strong>
             <small>
-              {formatNumber(data.total)} آگهی · {formatTime(data.generatedAt)}
+              {hasPreview ? `${formatNumber(scenario.rows.length)} آگهی · ${formatTime(data.generatedAt)}` : previewStatus}
             </small>
           </aside>
         </section>
@@ -694,11 +740,11 @@ export default function ScoringWorkshopPage() {
             <Icon name="trend" size={16} /> نتایج زنده
           </button>
         </div>
-        <div className="workshop-mobile-pulse" aria-live="polite">
+        {hasPreview && <div className="workshop-mobile-pulse" aria-live="polite">
           <span>میانگین امتیاز آزمایشی</span>
           <strong>{formatNumber(scenario.summary.average)}</strong>
           <small>{formatNumber(scenario.summary.bandChanges)} تغییر دسته</small>
-        </div>
+        </div>}
         <div className="workshop-layout" data-mobile-tab={mobileTab}>
           <aside
             className="workshop-sidebar"
@@ -740,6 +786,39 @@ export default function ScoringWorkshopPage() {
                   </button>
                 ))}
               </div>
+              <section className="workshop-saved-scenarios" id="wk-scenarios" aria-labelledby="wk-scenarios-heading" tabIndex={-1}>
+                <h3 id="wk-scenarios-heading">سناریوهای ذخیره‌شده</h3>
+                {scenarioListError && (
+                  <div className="workshop-warning" role="alert">
+                    <p>دریافت سناریوهای ذخیره‌شده ممکن نشد. {scenarioListError}</p>
+                    <button type="button" onClick={() => setListRequest((value) => value + 1)}>دریافت دوباره سناریوها</button>
+                  </div>
+                )}
+                {!scenarioListError && !savedScenarios?.length && (
+                  <p role="status">{savedScenarios ? "هنوز سناریویی ذخیره نشده است." : "در حال دریافت سناریوها…"}</p>
+                )}
+                {!!savedScenarios?.length && (
+                  <div className="saved-scenario-list">
+                    {savedScenarios.map((item) => (
+                      <article key={item.scenarioId}>
+                        <button
+                          type="button"
+                          onClick={() => setConfig({ ...DEFAULT_SCORING_CONFIG, ...item.config })}
+                        >
+                          <b>{item.name}</b>
+                          <small>بارگذاری تنظیم‌ها</small>
+                        </button>
+                        <a
+                          href={`/catalog?scenario=${encodeURIComponent(item.scenarioId)}`}
+                          aria-label={`مشاهده آگهی‌ها با سناریوی ${item.name}`}
+                        >
+                          مشاهده آگهی‌ها
+                        </a>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
             </section>
             <details
               className="workshop-panel workshop-accordion"
@@ -763,6 +842,12 @@ export default function ScoringWorkshopPage() {
                 وزن یعنی سهم هر معیار در نتیجه این مرحله؛ وزن بیشتر، اثر بیشتر.
                 بهتر است جمع سه وزن ۱۰۰٪ باشد.
               </p>
+              {data?.aggregateDealCount > 0 && (
+                <p className="workshop-help">
+                  برای {formatNumber(data.aggregateDealCount)} فایل قدیمی فقط امتیاز کل قیمت ثبت شده است.
+                  تا امتیازدهی دوبارهٔ این فایل‌ها، همان امتیاز در محاسبه استفاده می‌شود و سایر وزن‌های سناریو روی آن‌ها اعمال می‌شوند.
+                </p>
+              )}
               <Control
                 id="weight-model"
                 label="مقایسه با قیمت برآوردی"
@@ -1157,17 +1242,24 @@ export default function ScoringWorkshopPage() {
                 <input
                   id="scenario-name"
                   value={scenarioName}
+                  minLength={2}
                   maxLength={100}
                   required
+                  disabled={saving}
+                  aria-describedby={scenarioName && scenarioName.trim().length < 2 ? "scenario-name-help" : undefined}
                   onChange={(event) => setScenarioName(event.target.value)}
                   placeholder="مثلاً خرید محافظه‌کارانه"
                 />
               </label>
+              {scenarioName && scenarioName.trim().length < 2 && (
+                <p id="scenario-name-help" className="workshop-warning">نام سناریو باید حداقل دو نویسه داشته باشد.</p>
+              )}
               <label htmlFor="scenario-description">
                 توضیح کوتاه
                 <textarea
                   id="scenario-description"
                   value={scenarioDescription}
+                  disabled={saving}
                   maxLength={500}
                   onChange={(event) =>
                     setScenarioDescription(event.target.value)
@@ -1185,43 +1277,16 @@ export default function ScoringWorkshopPage() {
               <button
                 className="workshop-copy"
                 type="submit"
-                disabled={saving || !scenarioName.trim() || !thresholdsValid}
+                disabled={saving || scenarioName.trim().length < 2 || !thresholdsValid}
               >
                 {saving
                   ? "در حال ذخیره…"
                   : "ذخیره سناریو و فعال‌کردن در آگهی‌ها"}
               </button>
-              <p className="scenario-save-status" aria-live="polite">
-                {saveStatus}
+              <p className={`scenario-save-status${saveStatus?.error ? " is-error" : ""}`} aria-live="polite">
+                {saveStatus?.message}
+                {saveStatus && !saveStatus.error && <>{" "}<a href="#wk-scenarios">نمایش در شروع سریع</a></>}
               </p>
-              {!!savedScenarios.length && (
-                <div
-                  className="saved-scenario-list"
-                  aria-label="سناریوهای ذخیره‌شده"
-                >
-                  {savedScenarios.slice(0, 6).map((scenario) => (
-                    <article key={scenario.scenarioId}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfig({
-                            ...DEFAULT_SCORING_CONFIG,
-                            ...scenario.config,
-                          })
-                        }
-                      >
-                        <b>{scenario.name}</b>
-                        <small>بارگذاری تنظیم‌ها در آزمایشگاه</small>
-                      </button>
-                      <a
-                        href={`/catalog?scenario=${encodeURIComponent(scenario.scenarioId)}`}
-                      >
-                        مشاهده رتبه‌بندی
-                      </a>
-                    </article>
-                  ))}
-                </div>
-              )}
             </form>
             <button
               className="workshop-copy"
@@ -1230,12 +1295,22 @@ export default function ScoringWorkshopPage() {
             >
               کپی تنظیمات برای جلسه
             </button>
-            <div className="workshop-live" aria-live="polite">
-              {copyStatus ||
-                `تنظیم آزمایشی روی ${formatNumber(data.total)} آگهی اعمال شد`}
-            </div>
+            {(copyStatus || hasPreview) && <div className="workshop-live" aria-live="polite">
+              {copyStatus || `تنظیم آزمایشی روی ${formatNumber(scenario.rows.length)} آگهی اعمال شد`}
+            </div>}
           </aside>
           <div className="workshop-results" id="workshop-results">
+            {!hasPreview ? (
+              <section className="workshop-panel">
+                <h2>پیش‌نمایش رتبه‌بندی</h2>
+                <p role="status">{previewStatus}</p>
+                <p className="workshop-help">در بخش تنظیمات می‌توانید وزن‌ها را تعیین و سناریو را ذخیره کنید.</p>
+                {(error || data) && <button className="workshop-copy" type="button" onClick={() => setPreviewRequest((value) => value + 1)}>دریافت دوباره فایل‌ها</button>}
+              </section>
+            ) : <>
+            {missingPriceCount > 0 && <p className="workshop-warning">
+              {formatNumber(missingPriceCount)} فایل به‌دلیل نداشتن امتیاز قیمت، در این رتبه‌بندی لحاظ نشده است.
+            </p>}
             {!thresholdsValid && (
               <div className="workshop-warning" role="alert">
                 حد نصاب‌ها باید از «فرصت خرید بسیار خوب» تا «قیمت نسبتاً
@@ -1393,16 +1468,15 @@ export default function ScoringWorkshopPage() {
                 placeholder="عنوان، محله یا توکن…"
               />
               <div className="workshop-mobile-sort">
-                <label>
-                  مرتب‌سازی
-                  <select
-                    aria-label="مرتب‌سازی آگهی‌ها"
+                <div>
+                  <label htmlFor="workshop-rank-sort">مرتب‌سازی</label>
+                  <DynamicSelect
+                    id="workshop-rank-sort"
+                    label="مرتب‌سازی آگهی‌ها"
                     value={rankingTable.sort.key}
-                    onChange={(event) =>
-                      rankingTable.changeSort(event.target.value)
-                    }
-                  >
-                    {[
+                    onChange={rankingTable.changeSort}
+                    compact
+                    options={[
                       ["rank", "رتبه"],
                       ["listing", "عنوان آگهی"],
                       ["deal", "مناسب‌بودن قیمت"],
@@ -1413,13 +1487,9 @@ export default function ScoringWorkshopPage() {
                       ["current", "امتیاز فعلی"],
                       ["experimental", "امتیاز آزمایشی"],
                       ["movement", "تغییر رتبه"],
-                    ].map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    ].map(([value, label]) => ({ value, label }))}
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => rankingTable.changeSort(rankingTable.sort.key)}
@@ -1441,9 +1511,8 @@ export default function ScoringWorkshopPage() {
                       <div className="wk-rank-card__top">
                         <div className="wk-rank-card__identity">
                           <a href={`/listing/${row.token}`}>{row.title}</a>
-                          <small>
-                            {row.neighborhood} · {formatMoney(row.askingPrice)}
-                          </small>
+                          <small>{row.neighborhood}</small>
+                          <strong>{formatMoney(row.askingPrice)}</strong>
                         </div>
                         <span className="wk-rank-card__rank">
                           رتبه {formatNumber(row.scenario.rank)}
@@ -1512,6 +1581,7 @@ export default function ScoringWorkshopPage() {
                           ))}
                         </div>
                       </details>
+                      <ListingAssignment token={row.token} assignments={assignments} />
                     </article>
                   );
                 })}
@@ -1562,6 +1632,7 @@ export default function ScoringWorkshopPage() {
                                 {formatMoney(row.askingPrice)}
                               </small>
                             </a>
+                            <ListingAssignment token={row.token} assignments={assignments} />
                           </td>
                           <td>{formatNumber(row.scenario.dealValue)}</td>
                           <td>
@@ -1622,10 +1693,11 @@ export default function ScoringWorkshopPage() {
                 می‌دهد؛ محاسبات خلاصه روی همه آگهی‌ها انجام شده است.
               </p>
             </section>
+            </>}
           </div>
         </div>
       </main>
-      <AppFooter disclaimer="این صفحه فقط برای آزمایش و گفت‌وگو درباره مدل امتیازدهی است؛ تغییرها در اطلاعات اصلی ذخیره نمی‌شوند." />
+      <AppFooter disclaimer="سناریوهای ذخیره‌شده برای رتبه‌بندی فایل‌های بخش آگهی‌ها قابل انتخاب‌اند." />
     </div>
   );
 }

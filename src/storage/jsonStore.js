@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveListingLocation } from "../locations/hierarchy.js";
-import { nextLifecycleStatus } from "../collector/listingPolicy.js";
+import { inApartmentSaleSearch, nextLifecycleStatus } from "../collector/listingPolicy.js";
 import { classifyAdvertiser } from "../collector/advertiserClassifier.js";
 import { listingActivities, lifecycleActivities } from "../collector/listingHistory.js";
 
@@ -286,7 +286,8 @@ export class JsonMarketStore {
     const summary = { active: 0, notSeen: 0, possiblyRemoved: 0, removed: 0 };
     for (const [token, listing] of this.listings) {
       const areaId = Number(listing.crawlPartition?.area?.id);
-      if (!completed.has(areaId) || observed.has(token) || listing.lifecycle?.lastReconciledCycleId === runId) continue;
+      if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) ||
+          listing.lifecycle?.lastReconciledCycleId === runId || listing.lifecycle?.lastConfirmedRunId === runId) continue;
       const misses = (listing.lifecycle?.consecutiveMisses || 0) + 1;
       const status = nextLifecycleStatus(misses, removalThreshold);
       const merged = { ...listing, lifecycle: {

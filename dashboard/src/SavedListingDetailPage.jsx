@@ -1,3 +1,4 @@
+import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AppFooter,
@@ -17,22 +18,7 @@ const advertiserLabels = {
   "real-estate-business": "مشاور املاک",
   unknown: "نامشخص",
 };
-const amenityLabels = {
-  elevator: "آسانسور",
-  parking: "پارکینگ",
-  storage: "انباری",
-  balcony: "بالکن",
-  rooftop: "روف‌گاردن",
-  lobby: "لابی",
-  doorman: "سرایدار",
-  security: "امنیت",
-  pool: "استخر",
-  sauna: "سونا",
-  gym: "باشگاه",
-  centralAntenna: "آنتن مرکزی",
-  airConditioning: "تهویه",
-  heating: "گرمایش",
-};
+import { amenityLabels } from "./listingLabels.js";
 const detailLabels = {
   deedType: "نوع سند",
   buildingDirection: "جهت ساختمان",
@@ -105,7 +91,7 @@ const DETAIL_CSS = `
   min-width: 0;
   background: ${T.bg};
   color: ${T.text};
-  font-family: var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+  font-family: var(--font-family);
   direction: rtl;
   overflow-x: clip;
   text-align: right;
@@ -569,51 +555,58 @@ const DETAIL_CSS = `
   gap: 12px;
 }
 .owj-detail-page .comparable-list article {
-  display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  align-content: start;
   padding: 18px;
-  border-radius: 15px;
-  background: ${T.raised};
-  border: 1px solid ${T.border};
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid #d8e4dd;
+  box-shadow: 0 3px 14px #102e280a;
   min-width: 0;
 }
-.owj-detail-page .comparable-list article > div {
+.owj-detail-page .comparable-identity {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
   min-width: 0;
 }
-.owj-detail-page .comparable-list article > div:last-child {
-  align-items: flex-end;
-  justify-content: space-between;
-  flex: none;
-  text-align: left;
+.owj-detail-page .comparable-price {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  border-top: 1px solid #dde8e2;
+  padding-top: 9px;
 }
-.owj-detail-page .comparable-list article span {
-  color: ${T.textMuted}; font-size: 11px; font-weight: 650;
+.owj-detail-page .comparable-list article > .owj-assignment,
+.owj-detail-page .comparable-list article > .owj-assignment-retry { grid-column: 1/-1; }
+.owj-detail-page .comparable-identity > span {
+  color: #47675b; font-size: 12px; font-weight: 650;
 }
-.owj-detail-page .comparable-list article a {
-  color: ${T.text}; font-size: 13px; font-weight: 800;
+.owj-detail-page .comparable-identity > a {
+  color: #1b342b; font-size: 16px; font-weight: 800;
   line-height: 1.8; text-decoration: none;
   overflow-wrap: anywhere;
 }
-.owj-detail-page .comparable-list article a:hover { color: ${T.primary}; }
+.owj-detail-page .comparable-identity > a:hover { color: #14604c; text-decoration: underline; }
+.owj-detail-page .comparable-identity > a:focus-visible { outline: 2px solid #14745f; outline-offset: 2px; }
 .owj-detail-page .comparable-list article small {
-  color: ${T.textSec}; font-size: 11px; line-height: 1.8;
+  color: #50675d; font-size: 12px; line-height: 1.8;
 }
-.owj-detail-page .comparable-list article strong {
-  color: ${T.text}; font-size: 14px; font-weight: 850;
-  white-space: nowrap;
+.owj-detail-page .comparable-price strong {
+  color: #154c40; font-size: 16px; font-weight: 850;
 }
-.owj-detail-page .comparable-list article b {
+.owj-detail-page .comparable-similarity {
+  align-self: start;
   display: inline-flex;
   padding: 4px 10px;
-  border: 1px solid ${T.secondaryBg2};
-  background: ${T.secondaryBg};
-  color: ${T.secondaryDark};
+  border: 1px solid #d1e6d9;
+  background: #eaf4ed;
+  color: #22553c;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 800;
@@ -850,7 +843,7 @@ const DETAIL_CSS = `
   .owj-detail-page .score-valuation-grid,
   .owj-detail-page .saved-facts { grid-template-columns: repeat(3, minmax(0,1fr)); }
 }
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .owj-detail-page .saved-detail-main { padding: 15px 15px 64px; }
   .owj-detail-page .saved-detail-breadcrumb { margin-bottom: 12px; }
   .owj-detail-page .saved-detail-hero { padding: 22px; border-radius: 20px; gap: 22px; }
@@ -886,14 +879,7 @@ const DETAIL_CSS = `
   .owj-detail-page .saved-facts dd,
   .owj-detail-page .score-component-grid dd,
   .owj-detail-page .score-valuation-grid dd { font-size: 14px; }
-  .owj-detail-page .comparable-list article { flex-direction: column; gap: 12px; }
-  .owj-detail-page .comparable-list article > div:last-child {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
+  .owj-detail-page .comparable-list article { padding: 14px; gap: 9px; }
   .owj-detail-page .nearby-place-list article { padding: 11px; gap: 8px; }
   .owj-detail-page .nearby-place-list article b { white-space: normal; }
 }
@@ -986,6 +972,8 @@ export default function SavedListingDetailPage({ token }) {
   const [scoreDetail, setScoreDetail] = useState(null);
   const [scenarioScores, setScenarioScores] = useState([]);
   const [scoreLoading, setScoreLoading] = useState(true);
+  const comparables = scoreDetail?.listing?.evidence?.comparables || [];
+  const assignments = useListingAssignments([token, ...comparables.map(item => item.token)]);
   useEffect(() => {
     const controller = new AbortController();
     fetch(`/listings/${encodeURIComponent(token)}`, {
@@ -1122,8 +1110,8 @@ export default function SavedListingDetailPage({ token }) {
     );
   const property = listing.property || {};
   const pricing = listing.pricing || {};
-  const scored = scoreDetail?.listing;
-  const comparables = scored?.evidence?.comparables || [];
+  const scored = scoreDetail?.listing?.scores ? scoreDetail.listing : null;
+  const formula = scored?.formula;
   return (
     <div className="owj-detail-page" dir="rtl">
       <style>{DETAIL_CSS}</style>
@@ -1200,6 +1188,7 @@ export default function SavedListingDetailPage({ token }) {
             </p>
           </aside>
         </header>
+        <ListingAssignment token={token} assignments={assignments} removed={listing.lifecycle?.status === "removed"} />
         <ListingDecisionSummary listing={listing} scoreDetail={scoreDetail} scoreLoading={scoreLoading} />
         <ListingImageGallery
           key={listing.token}
@@ -1270,35 +1259,33 @@ export default function SavedListingDetailPage({ token }) {
                   value={formatNumber(scored.scores.dataQuality)}
                 />
               </div>
-              <div className="score-equation" dir="ltr">
-                <span>{formatNumber(scored.scores.dealValue)}</span>
-                <b>×</b>
-                <span>
-                  {persianText(scored.formula.appliedConfidenceGate.toFixed(3))}
-                </span>
-                <b>×</b>
-                <span>
-                  {persianText(scored.formula.appliedRiskGate.toFixed(3))}
-                </span>
-                <b>=</b>
-                <strong>{formatNumber(scored.scores.recommendation)}</strong>
-              </div>
+              {Number.isFinite(formula?.appliedConfidenceGate) && Number.isFinite(formula?.appliedRiskGate) && (
+                <div className="score-equation" dir="ltr">
+                  <span>{formatNumber(scored.scores.dealValue)}</span>
+                  <b>×</b>
+                  <span>{persianText(formula.appliedConfidenceGate.toFixed(3))}</span>
+                  <b>×</b>
+                  <span>{persianText(formula.appliedRiskGate.toFixed(3))}</span>
+                  <b>=</b>
+                  <strong>{formatNumber(scored.scores.recommendation)}</strong>
+                </div>
+              )}
               <div className="score-valuation-grid">
                 <Fact
                   label="قیمت برآوردی"
-                  value={formatMoney(scored.valuation.predictedPrice)}
+                  value={formatMoney(scored.valuation?.predictedPrice)}
                 />
                 <Fact
                   label="بازه پایین برآورد"
-                  value={formatMoney(scored.valuation.predictionRangeLow)}
+                  value={formatMoney(scored.valuation?.predictionRangeLow)}
                 />
                 <Fact
                   label="بازه بالای برآورد"
-                  value={formatMoney(scored.valuation.predictionRangeHigh)}
+                  value={formatMoney(scored.valuation?.predictionRangeHigh)}
                 />
                 <Fact
                   label="اختلاف قیمت آگهی با برآورد"
-                  value={formatMoney(scored.valuation.askingVsPrediction)}
+                  value={formatMoney(scored.valuation?.askingVsPrediction)}
                 />
               </div>
               {!!scored.explanations?.length && (
@@ -1336,7 +1323,7 @@ export default function SavedListingDetailPage({ token }) {
               <div className="comparable-list">
                 {comparables.map((item) => (
                   <article key={item.token}>
-                    <div>
+                    <div className="comparable-identity">
                       <span>{persianText(item.neighborhood)}</span>
                       <a href={`/listing/${item.token}`}>
                         {persianText(item.title)}
@@ -1347,13 +1334,14 @@ export default function SavedListingDetailPage({ token }) {
                         {formatNumber(item.distanceMeters)} متر
                       </small>
                     </div>
-                    <div>
+                    <b className="comparable-similarity">شباهت {formatNumber(item.similarity)}٪</b>
+                    <div className="comparable-price">
                       <strong>{formatMoney(item.askingPrice)}</strong>
                       <small>
                         هر متر {formatMoney(item.askingPricePerMeter)}
                       </small>
-                      <b>شباهت {formatNumber(item.similarity)}٪</b>
                     </div>
+                    <ListingAssignment token={item.token} assignments={assignments} />
                   </article>
                 ))}
               </div>

@@ -44,9 +44,10 @@ export function buildDashboardPayload({
     listing.quality?.score === 100 && listing.quality?.missingFields?.length === 0
   )).length;
 
-  const partitions = Array.isArray(analyticsDocument.searchDiagnostics?.partitions)
-    ? analyticsDocument.searchDiagnostics.partitions
-    : [];
+  const savedDiagnostics = analyticsDocument.searchDiagnostics;
+  const diagnostics = crawl.runId && (savedDiagnostics?.runId ?? savedDiagnostics?.queue?.cycleId) === crawl.runId
+    ? savedDiagnostics : null;
+  const partitions = Array.isArray(diagnostics?.partitions) ? diagnostics.partitions : [];
   const areas = partitions.map((partition) => ({
     id: partition.area?.id ?? null,
     name: partition.area?.name ?? "Unknown",
@@ -62,9 +63,9 @@ export function buildDashboardPayload({
   }));
   const areasWithShortfall = areas.filter((area) => area.shortfall > 0).length;
   const totalShortfall = areas.reduce((total, area) => total + area.shortfall, 0);
-  const candidateTarget = analyticsDocument.searchDiagnostics?.queue?.targetCandidates ??
+  const candidateTarget = diagnostics?.queue?.targetCandidates ??
     areas.reduce((total, area) => total + area.target, 0);
-  const discovered = crawl.discovered ?? analyticsDocument.searchDiagnostics?.totalUniqueTokens ?? 0;
+  const discovered = crawl.discovered ?? diagnostics?.totalUniqueTokens ?? 0;
 
   const models = analyticsDocument.onlineModels || {};
   const globalModel = models["global:sale"] || null;
@@ -151,7 +152,7 @@ export function buildDashboardPayload({
       historyOnly: crawl.historyOnly ?? 0,
       lifecycle: crawl.lifecycle || {},
       requestBudget: crawl.requestBudget || {},
-      completeness: crawl.completeness || analyticsDocument.searchDiagnostics?.completeness || {},
+      completeness: crawl.completeness || {},
       successRate: ratio(successful, processed),
       failureRate: ratio(failed, processed),
       contactEndpointAttempts: crawl.contactEndpointAttempts ?? 0,

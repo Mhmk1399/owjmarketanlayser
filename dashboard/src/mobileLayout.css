@@ -1,0 +1,182 @@
+:root {
+  --market-mobile-width: 30rem;
+  --market-inset: 0.875rem;
+  --market-touch: 44px;
+  --market-muted-on-light: #606874;
+  --market-dock-height: 60px;
+  --market-visible-height: 100dvh;
+  --market-visible-top: 0px;
+}
+
+.market-dock, .market-menu { display: none; }
+.oa-tools .owj-table-tools output { color: var(--market-muted-on-light); }
+
+#root :is(button, summary, a[href], [role=button], [role=option]),
+#root :is(label:has(input[type=checkbox]), label:has(input[type=radio])) {
+  min-height: var(--market-touch) !important;
+  min-width: var(--market-touch) !important;
+}
+#root :is(a[href], label:has(input[type=checkbox]), label:has(input[type=radio])):not([class]) {
+  display: inline-flex;
+  align-items: center;
+}
+#root :is(input, select, textarea):not([type=checkbox], [type=radio], [type=hidden]) {
+  min-height: var(--market-touch);
+}
+
+/* A phone in landscape can cross the desktop breakpoint and still have a notch. */
+@media (min-width: 768px) {
+  body {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  #root :is(.owj-topbar, .owj-app-header) { top: env(safe-area-inset-top, 0px) !important; }
+}
+
+@media (max-width: 767px) {
+  html {
+    scroll-padding-block: calc(64px + env(safe-area-inset-top, 0px))
+      calc(var(--market-dock-height) + env(safe-area-inset-bottom, 0px) + 8px);
+  }
+  body { min-width: 0; min-height: 100dvh; }
+
+  /* Pages supply their own content blocks; the outer reading measure is shared. */
+  #root main, #root .owj-app-header__inner, #root .owj-topbar,
+  #root .owj-app-footer, #root .owj-footer, .market-dock__items, .market-menu__body {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--market-mobile-width) !important;
+    min-width: 0;
+    margin-inline: auto;
+    padding-left: max(var(--market-inset), env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(var(--market-inset), env(safe-area-inset-right, 0px)) !important;
+  }
+  #root main { overflow-wrap: anywhere; }
+  #root .owj-dashboard, #root .analytics-auth-state { min-height: 100dvh !important; }
+  #root .analytics-auth-state { padding-block: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)); }
+  #root:has(.owj-app-header, .owj-topbar) {
+    padding-bottom: calc(var(--market-dock-height) + env(safe-area-inset-bottom, 0px));
+  }
+  #root .owj-app-header, #root .owj-topbar {
+    backdrop-filter: none !important;
+    background: #fff !important;
+  }
+  #root .owj-topbar {
+    grid-template-areas: "brand meta";
+    min-height: 60px;
+    padding-block: calc(8px + env(safe-area-inset-top, 0px)) 8px !important;
+  }
+  #root .owj-app-header__inner {
+    min-height: 60px;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    padding-block: calc(8px + env(safe-area-inset-top, 0px)) 8px;
+  }
+  #root .owj-app-header__nav { display: none; }
+  #root .owj-app-header__logout {
+    padding: 6px 12px;
+    font: inherit;
+    font-size: .875rem;
+    font-weight: 600;
+    color: #5b376d;
+    background: #f5f0f7;
+    border: 1px solid #e1d6e7;
+    border-radius: 10px;
+  }
+  #root :is(input, select, textarea):not([type=checkbox], [type=radio], [type=hidden]) {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 1rem !important;
+  }
+  #root .buyer-page {
+    --buyer-muted: #c5bed1;
+    --buyer-faint: #b5acc4;
+  }
+  #root .quality-quicknav, #root .saved-detail-breadcrumb { flex-wrap: wrap; }
+  #root .buyer-grid, #root .buyer-amenities, #root .buyer-location-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #root .buyer-header { align-items: stretch; flex-direction: column; }
+  #root .buyer-summary { min-width: 0; }
+  #root .owj-app-footer, #root .owj-footer { padding-block: 16px 24px !important; }
+
+  .market-dock {
+    position: fixed;
+    z-index: 150;
+    inset: auto 0 0;
+    display: block;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    color-scheme: light;
+    color: #474450;
+    background: #fff;
+    border-top: 1px solid #e2dfe6;
+  }
+  .market-dock__items {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: stretch;
+    min-height: var(--market-dock-height);
+    padding-block: 4px;
+    gap: 4px;
+  }
+  .market-dock :is(a, button), .market-menu :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--market-touch);
+    min-height: var(--market-touch);
+    border: 0;
+    border-radius: 10px;
+    text-decoration: none;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+  }
+  .market-dock :is(a, button) {
+    flex-direction: column;
+    gap: 3px;
+    padding: 3px 1px;
+    font-size: .75rem;
+    line-height: 1.5;
+    font-weight: 650;
+  }
+  .market-dock [aria-current], .market-dock [data-current], .market-menu [aria-current] {
+    color: #592879;
+    background: #f2eaf7;
+    font-weight: 750;
+  }
+  .market-dock :focus-visible, .market-menu :focus-visible { outline: 2px solid #66308d; outline-offset: -2px; }
+  [data-market-keyboard] .market-dock { display: none; }
+  .market-menu[open] {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+    background: #fff;
+    color: #282430;
+    overscroll-behavior: contain;
+  }
+  html:has(.market-menu[open]) { overflow: hidden; }
+  .market-menu__body header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 10px;
+    border-bottom: 1px solid #e2dfe6;
+  }
+  .market-menu__body h2 { margin: 0; font-size: 1.125rem; }
+  .market-menu__body nav { display: grid; gap: 4px; margin-block: 12px; }
+  .market-menu__body a { justify-content: flex-start; gap: 12px; padding: 12px; }
+  dialog.owj-select-popup[open] {
+    height: var(--market-visible-height);
+    top: var(--market-visible-top);
+    bottom: auto;
+  }
+}

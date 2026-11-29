@@ -6,12 +6,11 @@ import { buildScoreDetail, buildScoringAnalytics, buildScoringWorkshop } from ".
 import { buildLocationView } from "./locationViews.js";
 import { fetchNearbyPlaces } from "../services/neshanPlaces.js";
 import { buildDataQualityBaseline } from "./dataQuality.js";
-import { ScoringScenario } from "../models/scoringScenario.js";
 import { calculateSavedScenario, scenarioDocument } from "../scoring/scenarioService.js";
 import { assertBuyerCriteriaPrivacy, BUYER_MATCH_AMENITIES, normalizeBuyerMatchRequest } from "../search/buyerMatcher.js";
 import { normalizeListingPage } from "../storage/listingPagination.js";
 import { OpenAIVoiceService } from "../services/openaiVoice.js";
-import { authorizeAnalyticsRequestWithIdentity } from "../security/authorization.js";
+import { authorizeAnalyticsRequestWithIdentity, PUBLIC_DASHBOARD_FILE } from "../security/authorization.js";
 import { createAnalyticsIdentityAdapter } from "../security/analyticsIdentityAdapter.js";
 
 function sendJson(response, status, value, { maximumBytes = null } = {}) {
@@ -33,9 +32,12 @@ function sendJson(response, status, value, { maximumBytes = null } = {}) {
 const STATIC_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
   ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
 };
 
@@ -80,15 +82,13 @@ function createCachedJsonReader(file, fallback = null) {
   };
 }
 
-async function sendStatic(response, file, type) {
+async function sendStatic(response, file, type, cacheControl = "no-cache") {
   try {
     const body = await readFile(file);
     response.writeHead(200, {
       "Content-Type": type,
       "Content-Length": body.length,
-      "Cache-Control": file.pathname.endsWith("index.html")
-        ? "no-cache"
-        : "public, max-age=31536000, immutable",
+      "Cache-Control": cacheControl,
       "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline' https://static.neshan.org; script-src 'self' https://static.neshan.org; img-src 'self' data: blob: https:; connect-src 'self' https://*.neshan.org; worker-src blob:",
     });
     response.end(body);
@@ -131,6 +131,53 @@ async function readBinaryBody(request, maximumBytes = 12_000_000) {
   return Buffer.concat(chunks);
 }
 
+function listingQueryOptions(url, queryMaxTimeMs = 2_000) {
+  const { offset, limit } = normalizeListingPage({
+    offset: url.searchParams.get("offset") ?? undefined,
+    limit: url.searchParams.get("limit") ?? undefined,
+  });
+  const districts = url.searchParams.getAll("district").filter((value) => value && value !== "all");
+  const area = url.searchParams.get("area");
+  const city = url.searchParams.get("city");
+  const category = url.searchParams.get("category");
+  const transactionType = url.searchParams.get("transactionType");
+  const advertiserType = url.searchParams.get("advertiserType");
+  const query = url.searchParams.get("q");
+  const readiness = url.searchParams.get("readiness");
+  const lifecycleStatus = url.searchParams.get("status");
+  const numeric = (name, minimum = 0, maximum = Number.POSITIVE_INFINITY) => {
+    if (!url.searchParams.has(name)) return undefined;
+    const value = Number(url.searchParams.get(name));
+    if (!Number.isFinite(value) || value < minimum || value > maximum) {
+      throw Object.assign(new Error(`${name} is outside its allowed numeric range`), { status: 400, code: "invalid-search-range" });
+    }
+    return value;
+  };
+  const amenities = url.searchParams.getAll("amenity");
+  if (amenities.some((value) => !BUYER_MATCH_AMENITIES.includes(value))) {
+    throw Object.assign(new Error("invalid-amenity"), { status: 400, code: "invalid-amenity" });
+  }
+  const rawSeenAfter = url.searchParams.get("seenAfter");
+  const seenAfter = rawSeenAfter ? new Date(rawSeenAfter) : undefined;
+  if (seenAfter && !Number.isFinite(seenAfter.getTime())) throw Object.assign(new Error("invalid-seen-after"), { status: 400, code: "invalid-seen-after" });
+  const sort = url.searchParams.get("sort") || "newest";
+  if (!["newest", "price-asc", "price-desc", "area-desc"].includes(sort)) throw Object.assign(new Error("invalid-sort"), { status: 400, code: "invalid-sort" });
+  if (transactionType && !["buy", "rent"].includes(transactionType)) throw Object.assign(new Error("invalid-transaction-type"), { status: 400, code: "invalid-transaction-type" });
+  return { offset, limit, districts, city, area, category, transactionType, advertiserType, query, readiness, status: lifecycleStatus,
+    minPrice: numeric("minPrice"), maxPrice: numeric("maxPrice"), minPricePerMeter: numeric("minPricePerMeter"), maxPricePerMeter: numeric("maxPricePerMeter"),
+    minArea: numeric("minArea"), maxArea: numeric("maxArea"), minRooms: numeric("minRooms"), maxRooms: numeric("maxRooms"), minYear: numeric("minYear"), amenities,
+    minLatitude: numeric("minLatitude", -90, 90), maxLatitude: numeric("maxLatitude", -90, 90),
+    minLongitude: numeric("minLongitude", -180, 180), maxLongitude: numeric("maxLongitude", -180, 180),
+    minScore: numeric("minScore"), maxScore: numeric("maxScore"), minConfidence: numeric("minConfidence"), maxRisk: numeric("maxRisk"),
+    scoreBand: url.searchParams.get("scoreBand") || undefined, seenAfter, sort,
+    queryMaxTimeMs };
+}
+
+function withinSearchRange(value, minimum, maximum) {
+  if (minimum == null && maximum == null) return true;
+  return Number.isFinite(value) && (minimum == null || value >= minimum) && (maximum == null || value <= maximum);
+}
+
 function matchesListingQuery(listing, url) {
   const value = (name) => url.searchParams.get(name);
   const numeric = (name) => {
@@ -158,33 +205,21 @@ function matchesListingQuery(listing, url) {
     [listing.pricing?.price, numeric("minPrice"), numeric("maxPrice")],
     [listing.pricing?.pricePerMeter, numeric("minPricePerMeter"), numeric("maxPricePerMeter")],
     [listing.property?.area, numeric("minArea"), numeric("maxArea")],
+    [listing.property?.rooms, numeric("minRooms"), numeric("maxRooms")],
+    [listing.property?.constructionYear, numeric("minYear"), null],
   ];
-  if (ranges.some(([item, minimum, maximum]) => (minimum !== null && item < minimum) || (maximum !== null && item > maximum))) return false;
-  if (numeric("minRooms") !== null && listing.property?.rooms < numeric("minRooms")) return false;
-  if (numeric("minYear") !== null && listing.property?.constructionYear < numeric("minYear")) return false;
+  if (ranges.some(([item, minimum, maximum]) => !withinSearchRange(item, minimum, maximum))) return false;
   if (url.searchParams.getAll("amenity").some((key) => listing.amenities?.[key] !== true)) return false;
   return true;
 }
 
-function matchesScoreQuery(score, url, { scenario = false } = {}) {
-  const numeric = (name) => {
-    const raw = url.searchParams.get(name);
-    const number = Number(raw);
-    return raw !== null && Number.isFinite(number) ? number : null;
-  };
+function matchesScoreCriteria(score, options, { scenario = false } = {}) {
   const recommendation = scenario ? score?.scenario?.recommendation : score?.scores?.recommendation;
   const band = scenario ? score?.scenario?.band : score?.scores?.band;
-  const minimum = numeric("minScore");
-  const maximum = numeric("maxScore");
-  if (minimum !== null && recommendation < minimum) return false;
-  if (maximum !== null && recommendation > maximum) return false;
-  const requestedBand = url.searchParams.get("scoreBand");
-  if (requestedBand && requestedBand !== "all" && band !== requestedBand) return false;
-  const minimumConfidence = numeric("minConfidence");
-  if (minimumConfidence !== null && score?.scores?.confidence < minimumConfidence) return false;
-  const maximumRisk = numeric("maxRisk");
-  if (maximumRisk !== null && score?.scores?.risk > maximumRisk) return false;
-  return true;
+  return withinSearchRange(recommendation, options.minScore, options.maxScore)
+    && (!options.scoreBand || options.scoreBand === "all" || band === options.scoreBand)
+    && withinSearchRange(score?.scores?.confidence, options.minConfidence)
+    && withinSearchRange(score?.scores?.risk, null, options.maxRisk);
 }
 
 function plainScenario(document) {
@@ -206,7 +241,10 @@ function externalListing(listing) {
   };
 }
 
-export const _catalogFilterHelpers = { matchesListingQuery, matchesScoreQuery };
+export const _catalogFilterHelpers = {
+  matchesListingQuery,
+  matchesScoreQuery: (score, url, mode) => matchesScoreCriteria(score, listingQueryOptions(url), mode),
+};
 
 function dashboardRoute(pathname) {
   return pathname === "/" || pathname === "/score-analytics" || pathname === "/score-workshop"
@@ -217,6 +255,7 @@ function dashboardRoute(pathname) {
 
 export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null }) {
   const identity = identityAdapter || createAnalyticsIdentityAdapter(config);
+  const scenarioModel = store.scoringScenarioModel;
   let recommendationAnalysisCache = { key: null, value: new Map() };
   let activeBuyerSearches = 0;
   const readScoredSnapshot = createCachedJsonReader(config.paths.scoredListings, null);
@@ -264,8 +303,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
       scoredDocument?.generatedAt,
       scoredDocument?.listings?.length,
     ].join(":");
-    const scenarioVersion = stored?.updatedAt || stored?.createdAt || scenario.updatedAt || "unversioned";
-    const key = `${scenario.scenarioId}:${scenarioVersion}:${scoreVersion}`;
+    const key = JSON.stringify([scenario.scenarioId, scenario.updatedAt, scenario.config, scoreVersion]);
     if (scenarioCalculationCache.has(key)) return scenarioCalculationCache.get(key);
     const calculated = calculateSavedScenario(scoredDocument, scenario);
     scenarioCalculationCache.set(key, calculated);
@@ -330,9 +368,43 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         });
       }
 
+      if (authorization.classification.audience === "web-staff") {
+        identity.validateOrigin(request);
+        if (String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+          return sendJson(response, 415, { error: "json-required" });
+        }
+        const body = await readJsonBody(request, 32_768);
+        const action = originalPath === "/listing-assignments/summary" ? "summary" : "assign";
+        const rawTokens = action === "summary" ? body?.tokens : [body?.token];
+        if (!Array.isArray(rawTokens) || !rawTokens.length || rawTokens.length > 100 ||
+            rawTokens.some((token) => typeof token !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(token))) {
+          return sendJson(response, 400, { error: "invalid-listing-tokens" });
+        }
+        const result = await identity.client.listingAssignments({
+          subject: authorization.principal, authorizationEstablishedAt: authorization.authorizationEstablishedAt,
+          requestId, action, ...(action === "summary" ? { tokens: [...new Set(rawTokens)] } : { token: rawTokens[0] }),
+        });
+        const myListingsUrl = new URL("/admin#Myproperties", identity.webAuthorizeUrl).href;
+        return sendJson(response, 200, { ...result, myListingsUrl });
+      }
+
       // Internal v1 is an authenticated compatibility adapter over the stable
       // public market contracts. The service credential is never returned to
       // a browser, and CRM/customer identity is not accepted by these routes.
+      if (request.method === "POST" && url.pathname === "/internal/v1/listing-photos") {
+        const body = await readJsonBody(request, 12000);
+        if (!Array.isArray(body?.tokens) || !body.tokens.length || body.tokens.length > 50 ||
+            body.tokens.some(token => typeof token !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(token))) {
+          return sendJson(response, 400, { error: "invalid-listing-tokens" });
+        }
+        const tokens = [...new Set(body.tokens)];
+        const found = typeof store.listingPhotos === "function"
+          ? await store.listingPhotos(tokens)
+          : tokens.map(token => store.getListing(token)).filter(Boolean);
+        return sendJson(response, 200, { listings: found.map(({ token, images }) => ({
+          token, images: (images || []).slice(0, 4).map(({ thumbnailUrl, url }) => ({ thumbnailUrl, url })),
+        })) });
+      }
       if (request.method === "GET" && url.pathname === "/internal/v1/listings") {
         url.pathname = "/listings";
       } else if (request.method === "POST" && url.pathname === "/internal/v1/buyer-matches/search") {
@@ -406,8 +478,8 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         const [facets, scenarios] = await Promise.all([
           typeof store.listingFacets === "function"
             ? store.listingFacets() : Promise.resolve({ districts: [], categories: [] }),
-          config.mongoUri
-            ? ScoringScenario.find({ active: true }).select({ _id: 0, scenarioId: 1, name: 1 }).lean()
+          scenarioModel
+            ? scenarioModel.find({ active: true }).select({ _id: 0, scenarioId: 1, name: 1 }).lean()
             : Promise.resolve([]),
         ]);
         const result = await openaiVoice.voiceToFilters(audio, {
@@ -726,50 +798,51 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
       }
 
       if (request.method === "GET" && url.pathname === "/scoring-scenarios") {
-        if (!config.mongoUri) return sendJson(response, 503, { error: "mongodb-required" });
-        const scenarios = await ScoringScenario.find({ active: true }).sort({ updatedAt: -1 }).lean({ flattenMaps: true });
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        const scenarios = await scenarioModel.find({ active: true }).sort({ updatedAt: -1 }).lean();
         return sendJson(response, 200, { scenarios: scenarios.map(plainScenario) });
       }
 
       if (request.method === "POST" && url.pathname === "/scoring-scenarios") {
-        if (!config.mongoUri) return sendJson(response, 503, { error: "mongodb-required" });
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
         const body = await readJsonBody(request);
-        const scoredDocument = await readScoredDocument();
-        const scenario = scenarioDocument(body, scoredDocument?.scoringVersion);
-        await ScoringScenario.create(scenario);
-        return sendJson(response, 201, plainScenario(scenario));
+        const scenario = scenarioDocument(body, await store.activeScoringVersion());
+        const saved = await scenarioModel.create(scenario);
+        return sendJson(response, 201, plainScenario(saved));
       }
 
       const scenarioUpdateMatch = url.pathname.match(/^\/scoring-scenarios\/([A-Za-z0-9_-]+)$/);
       if (request.method === "PUT" && scenarioUpdateMatch) {
-        if (!config.mongoUri) return sendJson(response, 503, { error: "mongodb-required" });
-        const existing = await ScoringScenario.findOne({ scenarioId: scenarioUpdateMatch[1] }).lean({ flattenMaps: true });
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        const filter = { scenarioId: scenarioUpdateMatch[1], active: true };
+        const existing = await scenarioModel.findOne(filter).lean();
         if (!existing) return sendJson(response, 404, { error: "scenario-not-found" });
         const body = await readJsonBody(request);
-        const scoredDocument = await readScoredDocument();
-        const scenario = scenarioDocument(body, scoredDocument?.scoringVersion, plainScenario(existing));
-        await ScoringScenario.replaceOne({ scenarioId: scenario.scenarioId }, scenario, { runValidators: true });
-        return sendJson(response, 200, plainScenario(scenario));
+        const scenario = scenarioDocument(body, await store.activeScoringVersion(), plainScenario(existing));
+        const saved = await scenarioModel.findOneAndReplace(filter, scenario, { returnDocument: "after", runValidators: true });
+        if (!saved) return sendJson(response, 404, { error: "scenario-not-found" });
+        return sendJson(response, 200, plainScenario(saved));
       }
 
       const scenarioScoresMatch = url.pathname.match(/^\/scoring-scenarios\/([A-Za-z0-9_-]+)\/scores$/);
       if (request.method === "GET" && scenarioScoresMatch) {
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        const options = listingQueryOptions(url, config.search?.queryMaxTimeMs);
         const [stored, scoredDocument] = await Promise.all([
-          ScoringScenario.findOne({ scenarioId: scenarioScoresMatch[1], active: true }).lean({ flattenMaps: true }),
+          scenarioModel.findOne({ scenarioId: scenarioScoresMatch[1], active: true }).lean(),
           readScoredDocument(),
         ]);
         if (!stored) return sendJson(response, 404, { error: "scenario-not-found" });
         if (!scoredDocument?.listings) return sendJson(response, 404, { error: "scores-not-generated" });
         const calculated = calculateScenario(scoredDocument, stored);
-        const { offset, limit } = normalizeListingPage({
-          offset: url.searchParams.get("offset") ?? undefined,
-          limit: url.searchParams.get("limit") ?? undefined,
-        });
-        const rows = calculated.rows.flatMap((row) => {
-          const listing = store.getListing(row.token);
-          if (!listing || !matchesListingQuery(listing, url)
-            || !matchesScoreQuery(row, url, { scenario: true })) return [];
-          return [{
+        const { offset, limit } = options;
+        const byToken = new Map(calculated.rows
+          .filter((row) => matchesScoreCriteria(row, options, { scenario: true }))
+          .map((row) => [row.token, row]));
+        const page = await store.queryListings({ ...options, rankedTokens: [...byToken.keys()] });
+        const listings = page.listings.map((listing) => {
+          const row = byToken.get(listing.token);
+          return {
             ...externalListing(listing),
             scenarioScore: {
               scenarioId: calculated.scenarioId, scenarioName: calculated.name,
@@ -780,20 +853,20 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
               confidenceGate: Number(row.scenario.confidenceGate.toFixed(4)),
               riskGate: Number(row.scenario.riskGate.toFixed(4)),
             },
-          }];
+          };
         });
         return sendJson(response, 200, {
           scenario: { scenarioId: calculated.scenarioId, name: calculated.name, description: calculated.description },
-          summary: calculated.summary, total: rows.length, offset, limit,
-          listings: rows.slice(offset, offset + limit),
+          summary: calculated.summary, total: page.total, offset, limit, listings,
         });
       }
 
       const listingScenarioScoresMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/scenario-scores$/);
       if (request.method === "GET" && listingScenarioScoresMatch) {
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
         const scoredDocument = await readScoredDocument();
         if (!scoredDocument?.listings) return sendJson(response, 404, { error: "scores-not-generated" });
-        const scenarios = await ScoringScenario.find({ active: true }).sort({ updatedAt: -1 }).lean({ flattenMaps: true });
+        const scenarios = await scenarioModel.find({ active: true }).sort({ updatedAt: -1 }).lean();
         const scores = scenarios.flatMap((stored) => {
           const calculated = calculateScenario(scoredDocument, stored);
           const row = calculated.rows.find((item) => item.token === listingScenarioScoresMatch[1]);
@@ -894,46 +967,10 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
       }
 
       if (request.method === "GET" && url.pathname === "/listings") {
-        const { offset, limit } = normalizeListingPage({
-          offset: url.searchParams.get("offset") ?? undefined,
-          limit: url.searchParams.get("limit") ?? undefined,
-        });
-        const districts = url.searchParams.getAll("district").filter((value) => value && value !== "all");
-        const area = url.searchParams.get("area");
-        const city = url.searchParams.get("city");
-        const category = url.searchParams.get("category");
-        const transactionType = url.searchParams.get("transactionType");
-        const advertiserType = url.searchParams.get("advertiserType");
-        const query = url.searchParams.get("q");
-        const readiness = url.searchParams.get("readiness");
-        const lifecycleStatus = url.searchParams.get("status");
-        const numeric = (name, minimum = 0, maximum = Number.POSITIVE_INFINITY) => {
-          if (!url.searchParams.has(name)) return undefined;
-          const value = Number(url.searchParams.get(name));
-          if (!Number.isFinite(value) || value < minimum || value > maximum) {
-            throw Object.assign(new Error(`${name} is outside its allowed numeric range`), { status: 400, code: "invalid-search-range" });
-          }
-          return value;
-        };
-        const amenities = url.searchParams.getAll("amenity");
-        if (amenities.some((value) => !BUYER_MATCH_AMENITIES.includes(value))) {
-          return sendJson(response, 400, { error: "invalid-amenity" });
-        }
-        const rawSeenAfter = url.searchParams.get("seenAfter");
-        const seenAfter = rawSeenAfter ? new Date(rawSeenAfter) : undefined;
-        if (seenAfter && !Number.isFinite(seenAfter.getTime())) return sendJson(response, 400, { error: "invalid-seen-after" });
-        const sort = url.searchParams.get("sort") || "newest";
-        if (!["newest", "price-asc", "price-desc", "area-desc"].includes(sort)) return sendJson(response, 400, { error: "invalid-sort" });
-        if (transactionType && !["buy", "rent"].includes(transactionType)) return sendJson(response, 400, { error: "invalid-transaction-type" });
+        const options = listingQueryOptions(url, config.search?.queryMaxTimeMs);
+        const { offset, limit, districts, area, city, category, advertiserType } = options;
         if (typeof store.queryListings === "function") {
-          const result = await store.queryListings({ offset, limit, districts, city, area, category, transactionType, advertiserType, query, readiness, status: lifecycleStatus,
-            minPrice: numeric("minPrice"), maxPrice: numeric("maxPrice"), minPricePerMeter: numeric("minPricePerMeter"), maxPricePerMeter: numeric("maxPricePerMeter"),
-            minArea: numeric("minArea"), maxArea: numeric("maxArea"), minRooms: numeric("minRooms"), maxRooms: numeric("maxRooms"), minYear: numeric("minYear"), amenities,
-            minLatitude: numeric("minLatitude", -90, 90), maxLatitude: numeric("maxLatitude", -90, 90),
-            minLongitude: numeric("minLongitude", -180, 180), maxLongitude: numeric("maxLongitude", -180, 180),
-            minScore: numeric("minScore"), maxScore: numeric("maxScore"), minConfidence: numeric("minConfidence"), maxRisk: numeric("maxRisk"),
-            scoreBand: url.searchParams.get("scoreBand") || undefined, seenAfter, sort,
-            queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 });
+          const result = await store.queryListings(options);
           return sendJson(response, 200, {
             schemaVersion: "1.0.0", generatedAt: new Date().toISOString(), total: result.total,
             offset, limit, hasMore: offset + result.listings.length < result.total,
@@ -1121,13 +1158,13 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         });
       }
 
-      const assetMatch = url.pathname.match(/^\/assets\/([A-Za-z0-9_.-]+)$/);
-      if (request.method === "GET" && assetMatch) {
-        const extension = assetMatch[1].match(/\.[A-Za-z0-9]+$/)?.[0] || "";
+      if ((request.method === "GET" || request.method === "HEAD") && PUBLIC_DASHBOARD_FILE.test(url.pathname)) {
+        const extension = url.pathname.match(/\.[A-Za-z0-9]+$/)?.[0] || "";
         const sent = await sendStatic(
           response,
-          new URL(`../../public/assets/${assetMatch[1]}`, import.meta.url),
+          new URL(`../../public${url.pathname}`, import.meta.url),
           STATIC_TYPES[extension] || "application/octet-stream",
+          url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
         );
         if (sent) return;
       }

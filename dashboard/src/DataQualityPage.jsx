@@ -56,7 +56,7 @@ const QUALITY_CSS = `
   --quality-surface: #ffffff;
   --quality-ink: #1d2028;
   --quality-muted: #6b707a;
-  --quality-subtle: #9298a2;
+  --quality-subtle: var(--market-muted-on-light);
   --quality-border: #e9ebf0;
   --quality-primary: #66308d;
   --quality-teal: #01ae9b;
@@ -68,7 +68,7 @@ const QUALITY_CSS = `
   background: var(--quality-bg);
   color: var(--quality-ink);
   direction: rtl;
-  font-family: var(--font-family, 'Vazirmatn', Tahoma, sans-serif);
+  font-family: var(--font-family);
   font-size: 14px;
   line-height: 1.75;
   overflow-x: clip;
@@ -173,7 +173,7 @@ const QUALITY_CSS = `
 .owj-quality .quality-quicknav a:hover { color: var(--quality-primary); border-color: #d9c8e3; background: #faf7fc; }
 .owj-quality .quality-section-intro { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 15px; }
 .owj-quality .quality-section-intro h2 { font-size: 17px; font-weight: 850; color: #242630; }
-.owj-quality .quality-section-intro p { font-size: 12px; color: #858a94; }
+.owj-quality .quality-section-intro p { font-size: 12px; color: var(--market-muted-on-light); }
 .owj-quality .quality-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 26px; }
 .owj-quality .quality-metric {
   min-width: 0;
@@ -204,7 +204,7 @@ const QUALITY_CSS = `
 .owj-quality .quality-metric--warn::before { background: #e6ac5c; }
 .owj-quality .quality-metric__label { padding-left: 9px; color: #626873; font-size: 12px; font-weight: 700; line-height: 1.8; }
 .owj-quality .quality-metric__value { color: #17191f; font-size: clamp(26px, 2.4vw, 34px); font-weight: 900; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
-.owj-quality .quality-metric__note { color: #7c818b; font-size: 11px; font-weight: 500; line-height: 1.85; overflow-wrap: anywhere; }
+.owj-quality .quality-metric__note { color: var(--market-muted-on-light); font-size: 11px; font-weight: 500; line-height: 1.85; overflow-wrap: anywhere; }
 .owj-quality .quality-layout { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap: 16px; align-items: stretch; }
 .owj-quality .quality-panel {
   min-width: 0;
@@ -224,7 +224,7 @@ const QUALITY_CSS = `
   margin-bottom: 23px;
 }
 .owj-quality .quality-panel__head h2 { color: #22252e; font-size: 17px; font-weight: 850; line-height: 1.5; }
-.owj-quality .quality-panel__head p { color: #8a8f98; font-size: 12px; line-height: 1.9; margin-top: 4px; }
+.owj-quality .quality-panel__head p { color: var(--market-muted-on-light); font-size: 12px; line-height: 1.9; margin-top: 4px; }
 .owj-quality .quality-panel__icon {
   width: 39px;
   height: 39px;
@@ -239,7 +239,7 @@ const QUALITY_CSS = `
 .owj-quality .quality-coverage { display: flex; flex-direction: column; gap: 18px; }
 .owj-quality .quality-coverage__row { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; }
 .owj-quality .quality-coverage__label { display: block; color: #353944; font-size: 13px; font-weight: 750; line-height: 1.8; }
-.owj-quality .quality-coverage__meta { display: block; color: #9297a0; font-size: 11px; margin-top: 1px; }
+.owj-quality .quality-coverage__meta { display: block; color: var(--market-muted-on-light); font-size: 11px; margin-top: 1px; }
 .owj-quality .quality-coverage__percent { align-self: center; color: #252936; font-size: 16px; font-weight: 900; white-space: nowrap; }
 .owj-quality .quality-bar { width: 100%; height: 9px; background: #eef0f4; border-radius: 99px; overflow: hidden; grid-column: 1/-1; }
 .owj-quality .quality-bar > span { display: block; height: 100%; background: #01ae9b; border-radius: inherit; transition: width .35s ease; }
@@ -249,7 +249,7 @@ const QUALITY_CSS = `
 .owj-quality .quality-classifications__title { color: #444a54; font-size: 12px; font-weight: 750; }
 .owj-quality .quality-classifications__count { font-size: 20px; font-weight: 850; color: #21252d; line-height: 1.4; }
 .owj-quality .quality-classifications__footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; }
-.owj-quality .quality-classifications__percentage { font-size: 11px; color: #7c838f; font-weight: 700; white-space: nowrap; }
+.owj-quality .quality-classifications__percentage { font-size: 11px; color: var(--market-muted-on-light); font-weight: 700; white-space: nowrap; }
 .owj-quality .quality-classifications__bar { height: 7px; flex: 1; background: #eaeef2; border-radius: 99px; overflow: hidden; }
 .owj-quality .quality-classifications__bar > i { display: block; height: 100%; background: #818995; border-radius: inherit; }
 .owj-quality .quality-classifications__item:nth-child(2) .quality-classifications__bar > i { background: #66308d; }
@@ -287,9 +287,9 @@ const QUALITY_CSS = `
 .owj-quality .quality-table__reason { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .owj-quality .quality-table__reason strong { color: #30333d; font-size: 13px; font-weight: 750; }
 .owj-quality .quality-table__reason code {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-family);
   font-size: 10px;
-  color: #8c929c;
+  color: var(--market-muted-on-light);
   direction: ltr;
   text-align: right;
   unicode-bidi: plaintext;
@@ -298,10 +298,10 @@ const QUALITY_CSS = `
 }
 .owj-quality .quality-table__number { font-weight: 850; color: #292d36; font-size: 14px; }
 .owj-quality .quality-table__percent { font-weight: 750; color: #616874; }
-.owj-quality .quality-empty { padding: 28px 16px; text-align: center; color: #8b919d; font-size: 13px; }
+.owj-quality .quality-empty { padding: 28px 16px; text-align: center; color: var(--market-muted-on-light); font-size: 13px; }
 .owj-quality .quality-facts { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
 .owj-quality .quality-facts__item { min-width:0; display: flex; flex-direction: column; justify-content: space-between; gap: 9px; padding: 17px 18px; border: 1px solid #ecedf2; border-radius: 14px; background: #fbfcfd; }
-.owj-quality .quality-facts dt { color: #7a808a; font-size: 11px; font-weight: 650; line-height: 1.75; }
+.owj-quality .quality-facts dt { color: var(--market-muted-on-light); font-size: 11px; font-weight: 650; line-height: 1.75; }
 .owj-quality .quality-facts dd { color: #292d35; font-size: 15px; font-weight: 850; line-height: 1.85; overflow-wrap: anywhere; }
 .owj-quality .quality-state { display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; min-height: 390px; background: #fff; border: 1px solid #edf0f3; border-radius: 22px; margin-top: 22px; padding: 30px; }
 .owj-quality .quality-state__icon { width: 60px; height:60px; display:grid;place-items:center; border:1px solid #e6dcef; color:#66308d; background:#f6f1f9; border-radius:18px; }
@@ -321,7 +321,7 @@ const QUALITY_CSS = `
   .owj-quality .quality-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .owj-quality .quality-panel__head { margin-bottom: 17px; }
 }
-@media (max-width: 600px) {
+@media (max-width: 767px) {
   .owj-quality .quality-main { padding: 15px 16px 64px; }
   .owj-quality .quality-hero { padding: 23px 20px; flex-direction: column; align-items: stretch; gap: 16px; border-radius: 20px; }
   .owj-quality .quality-hero h1 { font-size: 25px; }
@@ -358,7 +358,7 @@ const QUALITY_CSS = `
   .owj-quality .quality-table tbody td { display:flex; flex-direction:column; gap: 3px; padding: 12px 14px; border: 0; min-width:0; }
   .owj-quality .quality-table tbody td:first-child { grid-column: 1 / -1; border-bottom: 1px solid #eff0f3; padding: 12px 14px; background: #fafbfc; }
   .owj-quality .quality-table tbody td:nth-child(2) { border-left:1px solid #eff0f3; }
-  .owj-quality .quality-table tbody td[data-label]::before { content:attr(data-label); color:#8b919a; font-size:10px; font-weight:650; }
+  .owj-quality .quality-table tbody td[data-label]::before { content:attr(data-label); color:var(--market-muted-on-light); font-size:10px; font-weight:650; }
   .owj-quality .quality-table__reason strong { font-size: 12px; }
   .owj-quality .quality-table__reason code { font-size: 9px; }
   .owj-quality .quality-facts { gap: 9px; }
