@@ -421,7 +421,7 @@ export default function DataQualityPage() {
   if (!data && !error)
     return (
       <QualityShell>
-        <main className="quality-main" id="main-content">
+        <main className="quality-main" id="main-content" tabIndex={-1}>
           <div className="quality-state" role="status" aria-busy="true">
             <span className="quality-state__icon" aria-hidden="true">
               <span className="quality-state__spinner" />
@@ -436,7 +436,7 @@ export default function DataQualityPage() {
   if (error)
     return (
       <QualityShell>
-        <main className="quality-main" id="main-content">
+        <main className="quality-main" id="main-content" tabIndex={-1}>
           <div className="quality-state quality-state--error" role="alert">
             <span className="quality-state__icon" aria-hidden="true">
               <Icon name="alert" size={26} />
@@ -454,7 +454,7 @@ export default function DataQualityPage() {
 
   return (
     <QualityShell>
-      <main className="quality-main" id="main-content">
+      <main className="quality-main" id="main-content" tabIndex={-1}>
         <header className="quality-hero">
           <div className="quality-hero__content">
             <span className="quality-kicker">

@@ -536,7 +536,7 @@ export default function ScoringAnalyticsPage() {
       <style>{PAGE_CSS}</style>
       <AppHeader active="analytics" />
 
-      <main className="oa-main" id="main-content">
+      <main className="oa-main" id="main-content" tabIndex={-1}>
         <header className="oa-hero">
           <div>
             <span className="oa-hero__eyebrow">

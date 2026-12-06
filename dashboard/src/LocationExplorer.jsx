@@ -901,7 +901,7 @@ export default function LocationExplorer({ slug = "iran" }) {
       <style>{LOCATION_CSS}</style>
       <AppHeader active="locations" />
 
-      <main className="location-main">
+      <main id="main-content" tabIndex={-1} className="location-main">
         {!data && !error && (
           <div className="location-state" role="status" aria-live="polite">
             <div className="location-state__dots" aria-hidden="true">

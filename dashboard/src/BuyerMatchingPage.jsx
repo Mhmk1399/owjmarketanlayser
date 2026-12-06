@@ -148,7 +148,7 @@ export default function BuyerMatchingPage() {
     } catch (caught) { setError(caught.message); } finally { setLoading(false); }
   };
 
-  return <><AppHeader active="matching" /><main className="buyer-page" dir="rtl">
+  return <><AppHeader active="matching" /><main id="main-content" tabIndex={-1} className="buyer-page" dir="rtl">
     <header className="buyer-header">
       <div><a href="/catalog">بازگشت به آگهی‌ها</a><p>تطبیق تقاضای خریدار</p><h1>فایل مناسب را از میان داده‌های بازار پیدا کنید</h1>
         <span>فیلترهای الزامی در MongoDB اجرا می‌شوند و فقط حداکثر ۵۰۰ نامزد برای امتیاز تطبیق بررسی می‌شود.</span></div>

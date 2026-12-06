@@ -1069,7 +1069,7 @@ export default function SavedListingDetailPage({ token }) {
       <div className="owj-detail-page" dir="rtl">
         <style>{DETAIL_CSS}</style>
         <AppHeader active="listings" />
-        <main className="saved-detail-main">
+        <main id="main-content" tabIndex={-1} className="saved-detail-main">
           <section
             className="owj-detail-state"
             role="status"
@@ -1091,7 +1091,7 @@ export default function SavedListingDetailPage({ token }) {
       <div className="owj-detail-page" dir="rtl">
         <style>{DETAIL_CSS}</style>
         <AppHeader active="listings" />
-        <main className="saved-detail-main">
+        <main id="main-content" tabIndex={-1} className="saved-detail-main">
           <section
             className="owj-detail-state owj-detail-state--error"
             role="alert"
@@ -1116,7 +1116,7 @@ export default function SavedListingDetailPage({ token }) {
     <div className="owj-detail-page" dir="rtl">
       <style>{DETAIL_CSS}</style>
       <AppHeader active="listings" />
-      <main className="saved-detail-main" id="main-content">
+      <main className="saved-detail-main" id="main-content" tabIndex={-1}>
         <nav className="saved-detail-breadcrumb" aria-label="مسیر صفحه">
           <a href="/catalog">آگهی‌ها</a>
           <span aria-hidden="true">‹</span>

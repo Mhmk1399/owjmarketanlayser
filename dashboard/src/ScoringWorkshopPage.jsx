@@ -697,7 +697,7 @@ export default function ScoringWorkshopPage() {
     <div className="workshop-page" dir="rtl">
       <style>{WORKSHOP_CSS}</style>
       <AppHeader active="workshop" />
-      <main className="workshop-main">
+      <main id="main-content" tabIndex={-1} className="workshop-main">
         <section className="workshop-hero">
           <div>
             <span>

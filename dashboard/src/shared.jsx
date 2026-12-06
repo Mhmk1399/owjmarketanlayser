@@ -123,6 +123,28 @@ const GLOBAL_CSS = `
     -moz-osx-font-smoothing: grayscale;
   }
   body { margin: 0; }
+  .owj-skip-link {
+    position: fixed;
+    inset-block-start: max(8px, env(safe-area-inset-top, 0px));
+    inset-inline-start: max(8px, env(safe-area-inset-left, 0px));
+    z-index: 4000;
+    display: inline-flex;
+    min-height: var(--owj-touch-target, 44px);
+    align-items: center;
+    justify-content: center;
+    padding: 8px 16px;
+    border: 2px solid ${T.secondary};
+    border-radius: var(--owj-radius-control, 12px);
+    background: ${T.surface};
+    color: ${T.primary};
+    box-shadow: ${T.shadowLg};
+    font-weight: 750;
+    text-decoration: none;
+    transform: translateY(calc(-100% - 16px));
+    transition: transform var(--owj-motion-fast, 150ms) ease;
+  }
+  .owj-skip-link:focus-visible { transform: translateY(0); outline: none; }
+  #main-content:focus { outline: none; }
   body[data-analytics-can-operate="false"] .place-card__crawl-button { display: none !important; }
   input, button, select, textarea { font-family: inherit; }
   button, a { -webkit-tap-highlight-color: transparent; }
@@ -569,6 +591,7 @@ export function AppNavigation({ active, className = "" }) {
 export function AppHeader({ active }) {
   const { session, logout } = useAnalyticsSession();
   return (
+    <><a className="owj-skip-link" href="#main-content">رفتن به محتوای اصلی</a>
     <header className="owj-app-header">
       <div className="owj-app-header__inner">
         <a className="owj-app-header__brand" href="/">
@@ -589,7 +612,7 @@ export function AppHeader({ active }) {
           </button>
         ) : null}
       </div>
-    </header>
+    </header></>
   );
 }
 
@@ -612,7 +635,7 @@ export function LoadingPage({ message = "در حال خواندن شواهد ا�
   return (
     <>
       <AppHeader />
-      <main className="owj-page-state" role="status" aria-live="polite">
+      <main id="main-content" tabIndex={-1} className="owj-page-state" role="status" aria-live="polite">
         <section className="owj-page-state__card">
           <div className="owj-page-state__icon">
             <Icon name="building" size={33} />
@@ -636,7 +659,7 @@ export function ErrorPage({ message }) {
   return (
     <>
       <AppHeader />
-      <main className="owj-page-state">
+      <main id="main-content" tabIndex={-1} className="owj-page-state">
         <section className="owj-page-state__card">
           <span className="owj-page-state__icon owj-page-state__icon--error">
             <Icon name="alert" size={30} />

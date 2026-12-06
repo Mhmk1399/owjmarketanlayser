@@ -879,6 +879,8 @@ export default function ScoreDetailPage({ token }) {
       <AppHeader />
 
       <main
+        id="main-content"
+        tabIndex={-1}
         style={{ maxWidth: 1400, margin: "0 auto", padding: "24px 28px 80px" }}
       >
         {/* Breadcrumb */}

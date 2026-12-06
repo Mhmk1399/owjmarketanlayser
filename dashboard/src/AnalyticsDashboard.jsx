@@ -2236,6 +2236,8 @@ function LoadingState() {
     <>
       <AppHeader active="overview" />
       <main
+        id="main-content"
+        tabIndex={-1}
         className="owj-dashboard owj-state"
         style={{
           direction: "rtl",
@@ -2286,6 +2288,8 @@ function ErrorState({ error, retry }) {
     <>
       <AppHeader active="overview" />
       <main
+        id="main-content"
+        tabIndex={-1}
         className="owj-dashboard owj-state"
         style={{
           direction: "rtl",
@@ -2588,6 +2592,8 @@ export default function AnalyticsDashboard({
 
       {/* ═══ MAIN CONTENT ═══ */}
       <main
+        id="main-content"
+        tabIndex={-1}
         className="owj-main"
         style={{ maxWidth: 1400, margin: "0 auto", padding: "0 28px 80px" }}
       >

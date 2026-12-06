@@ -1,7 +1,7 @@
 :root {
-  --market-mobile-width: 30rem;
+  --market-mobile-width: var(--owj-mobile-content-max, 30rem);
   --market-inset: 0.875rem;
-  --market-touch: 44px;
+  --market-touch: var(--owj-touch-target, 44px);
   --market-muted-on-light: #606874;
   --market-dock-height: 60px;
   --market-visible-height: 100dvh;

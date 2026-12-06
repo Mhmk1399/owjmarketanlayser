@@ -1,14 +1,14 @@
 ---
 version: alpha
 name: "Owj Market Observatory"
-description: "Persian real-estate listings and market analytics with a shared dark dashboard shell."
+description: "Persian real-estate listings and market analytics with a quiet shared product shell."
 colors:
   primary: "#66308d"
   secondary: "#01ae9b"
-  background: "#0c0b10"
-  surface: "#16141f"
-  text: "#ede9f5"
-  textSecondary: "#a39bb5"
+  background: "#f7f8fa"
+  surface: "#ffffff"
+  text: "#202127"
+  textSecondary: "#60646e"
 typography:
   sans:
     fontFamily: '"Vazir", Tahoma, sans-serif'
@@ -26,9 +26,10 @@ omitted:
 ## Overview
 
 The product helps Persian-speaking users inspect saved Tehran property listings,
-compare prices, and understand scoring evidence. The existing product register is
-a dense dark market dashboard with purple and teal accents, Persian labels, RTL
-content, and `fa-IR` numbers. Preserve the established shared shell and page layouts.
+compare prices, and understand scoring evidence. The product uses a quiet neutral
+market workspace with purple and teal accents, Persian labels, RTL content, and
+`fa-IR` numbers. Preserve the established shared shell and page layouts while
+keeping information-dense screens readable.
 
 Runtime CSS and shared components define the interface. All dashboard screens
 and controls use the bundled Vazir font.
@@ -41,8 +42,12 @@ above three ascending white bars. Its browser, Apple and Android variants live i
 inside the central safe circle and carry the plum background to the edge.
 
 The documented palette mirrors `T` in `dashboard/src/shared.jsx`. Purple denotes
-the primary brand and teal highlights information and actions. Existing semantic
-status colors and page-specific chart colors remain defined in their runtime owners.
+the primary brand and teal highlights information and actions. The cross-product
+semantic aliases (`--owj-brand-primary`, `--owj-brand-secondary`,
+`--owj-mobile-content-max`, and `--owj-touch-target`) live in
+`dashboard/src/styles.css`; existing `--market-*` variables remain compatibility
+aliases. Existing semantic status colors and page-specific chart colors remain
+defined in their runtime owners.
 
 ## Typography
 
@@ -75,7 +80,7 @@ typing. Gallery and navigation dialogs can use the full screen.
 
 ## Elevation & Depth
 
-Keep existing dark surface layers, subtle borders, and shared shadows.
+Use quiet neutral surface layers, subtle borders, and restrained shared shadows.
 
 ## Shapes
 
