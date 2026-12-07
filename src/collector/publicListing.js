@@ -6,6 +6,8 @@ import {
 import { resolveListingLocation } from "../locations/hierarchy.js";
 import { classifyListingQuality } from "./listingPolicy.js";
 import { classifyAdvertiser } from "./advertiserClassifier.js";
+import { assertListingEligibility } from "./listingEligibility.js";
+import { resolvePublication } from "./publicationTime.js";
 
 const PHONE_LIKE = /(?<!\d)(?:(?:\+98|0098|0)[\d -]{9,16}\d)(?!\d)/g;
 const EMAIL_LIKE = /[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g;
@@ -153,6 +155,8 @@ function normalizePublicRaw(raw) {
     subcategory: raw.subcategory, city: raw.city, district: raw.district,
     neighborhood: raw.neighborhood, sourceNeighborhoodSlug: raw.sourceNeighborhoodSlug,
     description: safeDescription(raw.description), publishedText: safeText(raw.publishedText, 500),
+    publishedAt: raw.publishedAt ?? null,
+    publicationSource: safeText(raw.publicationSource, 100),
     extractionSource: safeText(raw.extractionSource, 100),
     attributes: allowlistedAttributes(raw),
     property: {
@@ -345,6 +349,11 @@ export function toPublicMarketListing(
     : null;
   const pricePerMeter = derivedPricePerMeter ?? advertisedPricePerMeter;
   const advertiser = classifyAdvertiser(normalized.advertiser, normalized.description);
+  const publication = resolvePublication({
+    text: normalized.publishedText,
+    at: normalized.publishedAt,
+    source: normalized.publicationSource,
+  }, existing?.publication, now);
 
   const listing = {
     schemaVersion: "2.0.0",
@@ -437,7 +446,7 @@ export function toPublicMarketListing(
       source: normalized.coordinates?.source ?? null,
     },
     imageCount: 0,
-    publication: { text: normalized.publishedText ?? null, source: normalized.extractionSource ?? null },
+    publication,
     locationProvenance: {
       source: normalized.coordinates?.source ?? null,
       sourceNeighborhoodSlug: normalized.sourceNeighborhoodSlug ?? null,
@@ -493,6 +502,7 @@ function normalizePublicListing(raw, existing, discovered = null) {
   // sanitized property description and explicit public business display name,
   // but never retain personal contact state, phone fields, or free-text identities.
   const normalized = normalizePublicRaw(raw);
+  assertListingEligibility(normalized);
   return toPublicMarketListing(normalized, existing, new Date().toISOString(), discovered);
 }
 
@@ -554,7 +564,7 @@ export async function crawlPublicListing(
     });
 
     // Do not turn an explicit platform-limit response into another request.
-    if (apiError.status === 403 || apiError.status === 429) throw apiError;
+    if (apiError.status === 403 || apiError.status === 429 || apiError.code === "listing-ineligible") throw apiError;
     if (!allowHtmlFallback) throw apiError;
 
     const htmlStartedAt = Date.now();

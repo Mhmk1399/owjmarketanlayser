@@ -7,6 +7,7 @@ import {
   openSearchPage,
 } from "./browserSearch.js";
 import { crawlPublicListing } from "./publicListing.js";
+import { evaluateListingEligibility } from "./listingEligibility.js";
 import { fetchPublicPostDocument } from "./divarPost.js";
 import { fetchApartmentAreaListings } from "./divarSearch.js";
 import {
@@ -111,6 +112,7 @@ export class PublicCrawler {
       processed: 0,
       successful: 0,
       failed: 0,
+      filtered: 0,
       recovered: 0,
       retries: 0,
       skippedFresh: 0,
@@ -962,6 +964,25 @@ export class PublicCrawler {
     try {
       const existing = this.store.loadListing
         ? await this.store.loadListing(discovered.token) : this.store.getListing(discovered.token);
+      const existingEligibility = existing ? evaluateListingEligibility(existing) : null;
+      if (existingEligibility && !existingEligibility.eligible) {
+        await this.store.excludeListing?.(
+          discovered.token,
+          existingEligibility.reason,
+          this.state.runId,
+        );
+        this.state.filtered += 1;
+        this.state.successful += 1;
+        this.logger.info("crawl.listing.filtered", "Listing excluded by personal-listing policy", {
+          runId: this.state.runId,
+          workerId,
+          token: discovered.token,
+          reason: existingEligibility.reason,
+          blockedPhrase: existingEligibility.blockedPhrase?.code ?? null,
+          source: "stored-listing",
+        });
+        return { success: true, filtered: true };
+      }
       if (!recovery) {
         const freshness = refreshDecision(existing, {
           freshHours: this.config.crawl.freshDetailHours,
@@ -1022,6 +1043,27 @@ export class PublicCrawler {
       });
       return { success: true, changed: result.changed, existed: result.existed };
     } catch (error) {
+      if (error.code === "listing-ineligible") {
+        await this.store.excludeListing?.(
+          discovered.token,
+          error.reason || "listing-ineligible",
+          this.state.runId,
+        );
+        this.state.filtered += 1;
+        this.state.successful += 1;
+        this.logger.info("crawl.listing.filtered", "Listing excluded by personal-listing policy", {
+          runId: this.state.runId,
+          workerId,
+          token: discovered.token,
+          elapsedMs: Date.now() - startedAt,
+          reason: error.reason || "listing-ineligible",
+          blockedPhrase: error.details?.blockedPhrase?.code ?? null,
+          advertiserType: error.details?.advertiserType ?? null,
+          advertiserConfidence: error.details?.advertiserConfidence ?? null,
+          source: "fresh-detail",
+        });
+        return { success: true, filtered: true };
+      }
       if (!recovery) this.state.failed += 1;
       if (error.status === 403 || error.status === 429) {
         this.state.httpWarnings[error.status] = (this.state.httpWarnings[error.status] || 0) + 1;
@@ -1128,6 +1170,7 @@ export class PublicCrawler {
       processed: 0,
       successful: 0,
       failed: 0,
+      filtered: 0,
       recovered: 0,
       retries: 0,
       skippedFresh: 0,
@@ -1249,6 +1292,7 @@ export class PublicCrawler {
       processed: 0,
       successful: 0,
       failed: 0,
+      filtered: 0,
       recovered: 0,
       retries: 0,
       skippedFresh: 0,

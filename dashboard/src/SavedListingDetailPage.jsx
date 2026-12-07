@@ -55,14 +55,18 @@ const publicationDateTime = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
   timeStyle: "short",
   timeZone: "Asia/Tehran",
 });
-function displayPublication(value) {
-  if (!value) return "زمان انتشار نامشخص";
+function displayPublication(publication, firstSeenAt) {
+  const value = publication?.at || publication?.text || firstSeenAt;
+  const firstSeenFallback = publication?.source === "first-seen-fallback"
+    || (!publication?.at && !publication?.text && firstSeenAt);
+  if (!value) return "زمان ثبت در منبع درج نشده است";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T|\s|$)/.test(value)) {
     const parsed = new Date(value);
     if (!Number.isNaN(parsed.valueOf())) {
-      return /[T\s]\d{2}:\d{2}/.test(value)
+      const formatted = /[T\s]\d{2}:\d{2}/.test(value)
         ? publicationDateTime.format(parsed)
         : publicationDate.format(parsed);
+      return firstSeenFallback ? `اولین مشاهده: ${formatted}` : `زمان انتشار: ${formatted}`;
     }
   }
   return persianText(value);
@@ -1134,7 +1138,7 @@ export default function SavedListingDetailPage({ token }) {
                 {persianText(listing.neighborhood || "مکان نامشخص")}
               </span>
               <span className="status-pill">
-                {displayPublication(listing.publishedText)}
+                {displayPublication(listing.publication, listing.firstSeenAt)}
               </span>
               {scored && (
                 <span className={`score-tag score-tag--${scored.scores.band}`}>

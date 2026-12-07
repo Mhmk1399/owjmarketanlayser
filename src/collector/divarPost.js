@@ -1,6 +1,7 @@
 import { canonicalizeDivarUrl } from "../utils/divarUrl.js";
 import { parseRetryAfter } from "./retry.js";
 import { classifyAdvertiser } from "./advertiserClassifier.js";
+import { parsePublicationTime } from "./publicationTime.js";
 
 const PUBLIC_POST_ENDPOINT = "https://api.divar.ir/v8/posts-v2/web";
 const TOKEN = /^[A-Za-z0-9_-]+$/;
@@ -132,6 +133,53 @@ function firstWidget(widgets, type) {
 
 function text(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+const RELATIVE_PUBLICATION_TEXT = /(?:لحظاتی|همین\s*الان|چند\s*لحظه|دقایقی|ساعاتی|امروز|دیروز|پریروز|(?:[۰-۹٠-٩\d]+|یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده)?\s*(?:دقیقه|ساعت|روز|هفته|ماه|سال)\s*(?:پیش|قبل))/u;
+
+function collectTextValues(input, output = [], seen = new Set()) {
+  if (typeof input === "string") {
+    const value = text(input);
+    if (value) output.push(value);
+    return output;
+  }
+  if (!input || typeof input !== "object" || seen.has(input)) return output;
+  seen.add(input);
+  for (const value of Object.values(input)) collectTextValues(value, output, seen);
+  return output;
+}
+
+function publicationFrom(widgets, document) {
+  const explicitCandidates = [
+    document.published_at,
+    document.publishedAt,
+    document.datePublished,
+    document.publication_time,
+    document.publish_time,
+    document.seo?.web_info?.published_at,
+    document.seo?.web_info?.date_published,
+    document.analytics?.published_at,
+    document.analytics?.publication_time,
+    document.webengage?.published_at,
+    document.webengage?.publication_time,
+  ];
+  for (const candidate of explicitCandidates) {
+    const at = parsePublicationTime(candidate);
+    if (at) return { text: null, at, source: "posts-v2-field" };
+  }
+
+  const labelledRows = widgets.flatMap((widget) => {
+    const data = widget.data || {};
+    const label = text(data.title) || text(data.label);
+    if (!label || !/انتشار|ثبت\s*آگهی|زمان\s*آگهی|تاریخ\s*آگهی/u.test(label)) return [];
+    return [text(data.value), text(data.subtitle), text(data.text), label].filter(Boolean);
+  });
+  const widgetText = widgets.flatMap((widget) => collectTextValues(widget.data));
+  const candidate = [...labelledRows, ...widgetText]
+    .find((value) => RELATIVE_PUBLICATION_TEXT.test(value) && parsePublicationTime(value));
+  return candidate
+    ? { text: candidate, at: null, source: "posts-v2-widget" }
+    : { text: null, at: null, source: null };
 }
 
 function subcategoryFor(document, breadcrumbs) {
@@ -361,10 +409,10 @@ export function adaptPublicPostDocument(document, discovered) {
   const breadcrumbs = breadcrumbsFrom(widgets, document);
   const titleWidget = firstWidget(widgets, "LEGEND_TITLE_ROW")?.data;
   const breadcrumbWidget = firstWidget(widgets, "BREADCRUMB")?.data;
-  const publishedWidget = firstWidget(widgets, "EXPANDABLE_SECTION")?.data;
   const mapLocation = mapLocationFrom(widgets);
   const url = canonicalizeDivarUrl(discovered?.url || document.share?.web_url || `https://divar.ir/v/${token}`);
   const description = descriptionFrom(document.sections, widgets, document);
+  const publication = publicationFrom(widgets, document);
 
   return {
     token,
@@ -376,7 +424,9 @@ export function adaptPublicPostDocument(document, discovered) {
     district: null,
     neighborhood: text(document.seo?.web_info?.district_persian),
     sourceNeighborhoodSlug: text(document.seo?.web_info?.district_slug),
-    publishedText: text(publishedWidget?.title),
+    publishedText: publication.text,
+    publishedAt: publication.at,
+    publicationSource: publication.source,
     description,
     breadcrumbs,
     structuredAttributes,
@@ -397,4 +447,5 @@ export const _divarPostHelpers = {
   imagesFrom,
   advertiserSignalsFrom,
   descriptionFrom,
+  publicationFrom,
 };

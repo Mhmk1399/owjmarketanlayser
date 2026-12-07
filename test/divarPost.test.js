@@ -230,18 +230,24 @@ test("premium panel, business reference presence and image claim are extracted w
   });
   assert.doesNotMatch(JSON.stringify(raw), /public-reference-that-must-not-be-retained/);
 
-  const listing = _publicListingHelpers.normalizePublicListing(raw, null);
-  assert.equal(listing.schemaVersion, "2.0.0");
-  assert.equal(listing.media.samePropertyImageClaim, false);
-  assert.equal(listing.advertiserSignals.hasBusinessReference, true);
+  assert.throws(
+    () => _publicListingHelpers.normalizePublicListing(raw, null),
+    (error) => error.code === "listing-ineligible"
+      && error.reason === "real-estate-business-advertiser",
+  );
 });
 
-test("absence of explicit advertiser evidence defaults to personal", () => {
+test("absence of explicit advertiser evidence stays unknown and cannot enter the personal feed", () => {
   const document = postDocument();
   delete document.webengage;
-  const signals = adaptPublicPostDocument(document, discovered).advertiserSignals;
-  assert.equal(signals.type, "personal");
+  const raw = adaptPublicPostDocument(document, discovered);
+  const signals = raw.advertiserSignals;
+  assert.equal(signals.type, "unknown");
   assert.equal(signals.confidence, "low");
+  assert.throws(
+    () => _publicListingHelpers.normalizePublicListing(raw, null),
+    (error) => error.code === "listing-ineligible" && error.reason === "unverified-personal-advertiser",
+  );
 });
 
 test("description agency language overrides a personal tag but rejects contact-negation false positives", () => {
@@ -268,6 +274,30 @@ test("description extraction ignores publication-history rows", () => {
   widgets.find((widget) => widget.widget_type === "DESCRIPTION_ROW").data.text = "انتشار آگهی: دیروز\nآخرین به‌روزرسانی: امروز";
   widgets.push({ widget_type: "EXPANDABLE_TEXT", data: { text: "توضیحات واقعی ثبت‌شده توسط آگهی‌دهنده" } });
   assert.equal(adaptPublicPostDocument(document, discovered).description, "توضیحات واقعی ثبت‌شده توسط آگهی‌دهنده");
+});
+
+test("publication extraction ignores unrelated expandable sections and records the actual time row", () => {
+  const document = postDocument();
+  const widgets = document.sections[0].widgets;
+  widgets.unshift({ widget_type: "EXPANDABLE_SECTION", data: { title: "امکانات و توضیحات بیشتر" } });
+  const raw = adaptPublicPostDocument(document, discovered);
+  assert.equal(raw.publishedText, "هفته پیش در تهران، جنت‌آباد جنوبی");
+  assert.equal(raw.publicationSource, "posts-v2-widget");
+});
+
+test("blocked agency boilerplate phrases are rejected before storage", () => {
+  for (const phrase of ["موارد مشابه موجود است", "همکار تماس نگیرد", "مشاور مورد اعتماد شما"]) {
+    const document = postDocument();
+    document.sections[0].widgets.find((widget) => widget.widget_type === "DESCRIPTION_ROW").data.text
+      = `توضیحات ملک؛ ${phrase}.`;
+    const raw = adaptPublicPostDocument(document, discovered);
+    assert.throws(
+      () => _publicListingHelpers.normalizePublicListing(raw, null),
+      (error) => error.code === "listing-ineligible"
+        && error.reason === "blocked-description-phrase",
+      phrase,
+    );
+  }
 });
 
 test("public post request uses the token path and minimal unauthenticated headers", async () => {

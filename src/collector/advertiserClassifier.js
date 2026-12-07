@@ -116,12 +116,12 @@ export function classifyAdvertiser(advertiser = {}, description = null) {
     ]),
   };
   return {
-    type: "personal",
-    isBusiness: false,
+    type: "unknown",
+    isBusiness: null,
     confidence: "low",
     classificationSource: uniqueSources([
       ...originalSources.filter((source) => !source.startsWith("description-")),
-      "description-no-business-language",
+      "insufficient-advertiser-evidence",
     ]),
   };
 }

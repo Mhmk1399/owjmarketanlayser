@@ -63,11 +63,11 @@ test("Persian normalization handles Arabic glyphs, diacritics and half-spaces", 
   assert.equal(classifyAdvertiser({}, "مُشاورِ شُما").type, "real-estate-business");
 });
 
-test("no explicit or description business evidence defaults to personal", () => {
+test("no explicit advertiser evidence stays unknown instead of guessing personal", () => {
   const result = classifyAdvertiser({}, "ملک شخصی، سند آماده انتقال");
-  assert.equal(result.type, "personal");
+  assert.equal(result.type, "unknown");
   assert.equal(result.confidence, "low");
-  assert.deepEqual(result.classificationSource, ["description-no-business-language"]);
+  assert.deepEqual(result.classificationSource, ["insufficient-advertiser-evidence"]);
 });
 
 test("description-derived classifications are stable on later migration passes", () => {

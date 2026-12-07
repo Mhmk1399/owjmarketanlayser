@@ -64,6 +64,8 @@ test("public projection removes contact and identity fields and derives price pe
   assert.doesNotMatch(JSON.stringify(listing), /09121234567|Private Person/);
   assert.equal(listing.quality.outcome, "scoring-ready");
   assert.equal(listing.lifecycle.status, "active");
+  assert.equal(listing.publication.source, "platform-relative");
+  assert.equal(listing.publication.at, "2025-12-31T23:00:00.000Z");
 });
 
 test("content fingerprint records publication, image, advertiser and quality changes", () => {
@@ -76,10 +78,10 @@ test("content fingerprint records publication, image, advertiser and quality cha
 test("advertiser classification separates personal files from real-estate businesses", () => {
   const personal = toPublicMarketListing(normalizedFixture({ advertiser: { type: "شخصی", isBusiness: false } }));
   const business = toPublicMarketListing(normalizedFixture({ advertiser: { type: "مشاور املاک", isBusiness: true } }));
-  const fallbackPersonal = toPublicMarketListing(normalizedFixture({ advertiser: {} }));
+  const unverified = toPublicMarketListing(normalizedFixture({ advertiser: {} }));
   assert.equal(personal.advertiserType, "personal");
   assert.equal(business.advertiserType, "real-estate-business");
-  assert.equal(fallbackPersonal.advertiserType, "personal");
+  assert.equal(unverified.advertiserType, "unknown");
   assert.doesNotMatch(JSON.stringify(business), /advertiserName|agencyName|09121234567/i);
 });
 

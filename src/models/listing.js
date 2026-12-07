@@ -81,7 +81,7 @@ export const listingSchema = new Schema({
   }, strict), required: true, default: () => ({ samePropertyImageClaim: null, claimSource: null }) },
   coordinates: { type: new Schema({ latitude: nullable(Number, { min: -90, max: 90 }), longitude: nullable(Number, { min: -180, max: 180 }), accuracy: nullable(String), radiusMeters: nullable(Number, { min: 0 }), source: nullable(String) }, strict), required: true },
   nearbyPlaces: { type: [nearbyPlaceSchema], default: [] },
-  publication: { type: new Schema({ text: nullable(String), source: nullable(String) }, strict), required: true },
+  publication: { type: new Schema({ text: nullable(String), at: nullable(Date), source: nullable(String) }, strict), required: true },
   locationProvenance: { type: new Schema({ source: nullable(String), sourceNeighborhoodSlug: nullable(String), crawlAreaId: nullable(Number) }, strict), required: true },
   extraction: { type: new Schema({ source: nullable(String), presentFields: { type: [String], default: [] }, missingFields: { type: [String], default: [] }, coveragePercent: { type: Number, required: true, min: 0, max: 100 } }, strict), required: true },
   quality: { type: qualitySchema, required: true }, lifecycle: { type: lifecycleSchema, required: true },

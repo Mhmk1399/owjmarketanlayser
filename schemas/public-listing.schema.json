@@ -242,8 +242,12 @@
     },
     "imageCount": { "type": "integer", "minimum": 0 },
     "publication": {
-      "type": "object", "additionalProperties": false, "required": ["text", "source"],
-      "properties": { "text": { "type": ["string", "null"] }, "source": { "type": ["string", "null"] } }
+      "type": "object", "additionalProperties": false, "required": ["text", "at", "source"],
+      "properties": {
+        "text": { "type": ["string", "null"] },
+        "at": { "type": ["string", "null"], "format": "date-time" },
+        "source": { "type": ["string", "null"] }
+      }
     },
     "locationProvenance": {
       "type": "object", "additionalProperties": false, "required": ["source", "sourceNeighborhoodSlug", "crawlAreaId"],

@@ -603,6 +603,29 @@ export class MongoMarketStore extends JsonMarketStore {
     return plain(merged);
   }
 
+  async excludeListing(token, reason, runId, observedAt = new Date().toISOString()) {
+    const existing = await this.loadListing(token);
+    if (!existing) return null;
+    const lifecycle = {
+      ...existing.lifecycle,
+      status: "removed",
+      lastConfirmedRunId: runId,
+      consecutiveMisses: Math.max(3, existing.lifecycle?.consecutiveMisses || 0),
+      removedAt: existing.lifecycle?.removedAt || observedAt,
+    };
+    await this.mongoOperation("listing.policy-exclude", () => this.listingModel.updateOne(
+      { token },
+      { $set: { lifecycle } },
+      { runValidators: true },
+    ));
+    const merged = { ...existing, lifecycle };
+    this.cacheListing(plain(merged));
+    this.logger?.info("listing.policy-excluded", "Listing removed from the active personal feed", {
+      token, reason, runId,
+    });
+    return plain(merged);
+  }
+
   async reconcileLifecycle({ runId, observedTokens, completedAreaIds, removalThreshold = 3, now = new Date().toISOString() }) {
     const observed = new Set(observedTokens);
     const completed = new Set([...completedAreaIds].map(Number));

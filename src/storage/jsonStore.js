@@ -82,7 +82,11 @@ function migrateListing(listing) {
         ? migrated.advertiserSignals?.businessDisplayName ?? null : null,
     },
     media: migrated.media ?? { samePropertyImageClaim: null, claimSource: null },
-    publication: migrated.publication ?? { text: migrated.publishedText ?? null, source: null },
+    publication: {
+      text: migrated.publication?.text ?? migrated.publishedText ?? null,
+      at: migrated.publication?.at ?? migrated.firstSeenAt ?? null,
+      source: migrated.publication?.source ?? "first-seen-fallback",
+    },
     locationProvenance: migrated.locationProvenance ?? {
       source: migrated.coordinates?.source ?? null,
       sourceNeighborhoodSlug: migrated.sourceNeighborhoodSlug ?? null,
@@ -265,6 +269,32 @@ export class JsonMarketStore {
       await writeJsonAtomic(file, history);
     });
     await this.writeQueue;
+    return merged;
+  }
+
+  async excludeListing(token, reason, runId, observedAt = new Date().toISOString()) {
+    const existing = this.listings.get(token);
+    if (!existing) return null;
+    const merged = {
+      ...existing,
+      lifecycle: {
+        ...existing.lifecycle,
+        status: "removed",
+        lastConfirmedRunId: runId,
+        consecutiveMisses: Math.max(3, existing.lifecycle?.consecutiveMisses || 0),
+        removedAt: existing.lifecycle?.removedAt || observedAt,
+      },
+    };
+    this.listings.set(token, merged);
+    this.writeQueue = this.writeQueue.then(async () => {
+      await writeJsonAtomic(path.join(this.paths.listingRecords, `${safeToken(token)}.json`), merged);
+      this.pendingSnapshotChanges += 1;
+      if (this.pendingSnapshotChanges >= this.snapshotEvery) await this.writeListingsSnapshot();
+    });
+    await this.writeQueue;
+    this.logger?.info("listing.policy-excluded", "Listing removed from the active personal feed", {
+      token, reason, runId,
+    });
     return merged;
   }
 
