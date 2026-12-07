@@ -43,13 +43,30 @@ function walkingDetail(place) {
 }
 
 export default function NeshanListingMap({ coordinates, places = [] }) {
+  const shell = useRef(null);
   const root = useRef(null);
   const mapRef = useRef(null);
-  const [state, setState] = useState("loading");
+  const [shouldLoad, setShouldLoad] = useState(false);
+  const [state, setState] = useState("idle");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!pointIsValid(coordinates)) return undefined;
+    if (!pointIsValid(coordinates) || shouldLoad || !shell.current) return undefined;
+    if (!("IntersectionObserver" in window)) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setShouldLoad(true);
+        observer.disconnect();
+      },
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(shell.current);
+    return () => observer.disconnect();
+  }, [coordinates?.latitude, coordinates?.longitude, shouldLoad]);
+
+  useEffect(() => {
+    if (!pointIsValid(coordinates) || !shouldLoad) return undefined;
     const controller = new AbortController();
     let disposed = false;
     setState("loading");
@@ -120,21 +137,34 @@ export default function NeshanListingMap({ coordinates, places = [] }) {
       mapRef.current?.remove();
       mapRef.current = null;
     };
-  }, [coordinates?.latitude, coordinates?.longitude, places]);
+  }, [coordinates?.latitude, coordinates?.longitude, places, shouldLoad]);
 
   if (!pointIsValid(coordinates)) {
     return <div className="listing-map-empty">مختصات عمومی برای این آگهی موجود نیست.</div>;
   }
   return (
-    <div className="listing-map-shell">
-      <div className="listing-map" ref={root} aria-label="نقشه موقعیت تقریبی ملک، مترو و ایستگاه اتوبوس" />
-      {state === "loading" && <p className="listing-map-loading" role="status">در حال بارگذاری نقشه نشان…</p>}
-      {error && <p className="listing-map-error" role="alert">{error}</p>}
-      <div className="listing-map-legend" aria-label="راهنمای نشانگرهای نقشه">
-        <span><i className="legend-property" />ملک</span>
-        <span><i className="legend-metro" />مترو</span>
-        <span><i className="legend-bus" />اتوبوس</span>
-      </div>
+    <div className="listing-map-shell" ref={shell}>
+      {!shouldLoad ? (
+        <div className="listing-map-deferred" aria-label="پیش‌نمایش نقشه موقعیت تقریبی ملک">
+          <span aria-hidden="true">⌖</span>
+          <strong>نقشه در زمان نیاز بارگذاری می‌شود</strong>
+          <small>برای کاهش مصرف اینترنت، فایل نقشه تا رسیدن شما به این بخش دریافت نمی‌شود.</small>
+          <button type="button" onClick={() => setShouldLoad(true)}>
+            نمایش نقشه
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="listing-map" ref={root} aria-label="نقشه موقعیت تقریبی ملک، مترو و ایستگاه اتوبوس" />
+          {state === "loading" && <p className="listing-map-loading" role="status">در حال بارگذاری نقشه نشان…</p>}
+          {error && <p className="listing-map-error" role="alert">{error}</p>}
+          <div className="listing-map-legend" aria-label="راهنمای نشانگرهای نقشه">
+            <span><i className="legend-property" />ملک</span>
+            <span><i className="legend-metro" />مترو</span>
+            <span><i className="legend-bus" />اتوبوس</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }

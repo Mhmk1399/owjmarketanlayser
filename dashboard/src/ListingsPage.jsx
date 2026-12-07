@@ -1143,7 +1143,7 @@ export default function ListingsPage() {
     <div className="listings-page" dir="rtl">
       <style>{CATALOG_CSS}</style>
       <AppHeader active="listings" />
-      <main className="listings-main" id="main-content">
+      <main className="listings-main" id="main-content" tabIndex={-1}>
         <header className="listings-hero">
           <div>
             <span className="location-kicker">

@@ -1,4 +1,4 @@
-import{a as e,r as t}from"./index-C8TFmmKg.js";import{a as n,c as r,d as i,i as a,l as o,n as s,o as c,t as l,u}from"./shared-Cv1XyONk.js";import{t as d}from"./DynamicSelect-BYR3k4az.js";import{n as f,r as p,t as m}from"./tableTools-D669HATv.js";var h=e(),g=t(),_={primary:`#66308d`,primaryMuted:`#f4eef8`,secondary:`#01ae9b`,secondaryDark:`#087f73`,secondaryMuted:`#e9f8f5`,green:`#14785f`,greenMuted:`#eaf7f0`,orange:`#ae6c27`,orangeMuted:`#fff5e8`,red:`#b6404b`,redMuted:`#fff0f1`,gray:`#777e89`},v=`
+import{a as e,r as t}from"./index-Cnsr47Hb.js";import{a as n,c as r,d as i,i as a,l as o,n as s,o as c,t as l,u}from"./shared-4ZQsmHHM.js";import{t as d}from"./DynamicSelect-BdAHfh19.js";import{n as f,r as p,t as m}from"./tableTools-hsAj1bcU.js";var h=e(),g=t(),_={primary:`#66308d`,primaryMuted:`#f4eef8`,secondary:`#01ae9b`,secondaryDark:`#087f73`,secondaryMuted:`#e9f8f5`,green:`#14785f`,greenMuted:`#eaf7f0`,orange:`#ae6c27`,orangeMuted:`#fff5e8`,red:`#b6404b`,redMuted:`#fff0f1`,gray:`#777e89`},v=`
   .owj-analytics {
     --oa-page: #f7f8fa;
     --oa-paper: #ffffff;

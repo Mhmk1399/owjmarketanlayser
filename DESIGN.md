@@ -42,12 +42,12 @@ above three ascending white bars. Its browser, Apple and Android variants live i
 inside the central safe circle and carry the plum background to the edge.
 
 The documented palette mirrors `T` in `dashboard/src/shared.jsx`. Purple denotes
-the primary brand and teal highlights information and actions. The cross-product
-semantic aliases (`--owj-brand-primary`, `--owj-brand-secondary`,
-`--owj-mobile-content-max`, and `--owj-touch-target`) live in
+the primary brand and teal highlights information and actions. Cross-product
+semantic `--owj-*` aliases for brand and status colors, spacing, controls,
+icons, radii, shadows, motion, focus, layout and z-index live in
 `dashboard/src/styles.css`; existing `--market-*` variables remain compatibility
-aliases. Existing semantic status colors and page-specific chart colors remain
-defined in their runtime owners.
+aliases. Existing page-specific chart colors remain defined in their runtime
+owners.
 
 ## Typography
 
