@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { ListingAssignment } from "./ListingAssignment.jsx";
 import { Icon, formatMoney, formatNumber, formatYear } from "./shared.jsx";
-import { amenityLabels, lifecycleLabels } from "./listingLabels.js";
+import { amenityLabels } from "./listingLabels.js";
 import "./CatalogListingCard.css";
+import ListingEvidence, { listingAvailabilityLabel } from "./ListingEvidence.jsx";
+import { scoreExplanation } from "./scoreExplanation.js";
 
 const readinessLabels = { "scoring-ready": "آماده امتیازدهی", "history-only": "فقط سابقه" };
 const advertiserLabels = { personal: "فایل شخصی", "real-estate-business": "مشاور املاک" };
@@ -19,7 +21,7 @@ function ListingCover({ listing, href }) {
         onError={() => setFailedUrls(previous => [...previous, src])} />
     </a>}
     <div className="file-cover__labels">
-      <span className="file-status" data-status={status}>{lifecycleLabels[status] || "وضعیت نامشخص"}</span>
+      <span className="file-status" data-status={status}>{listingAvailabilityLabel(listing.listingEvidence)}</span>
       <span className="file-photos"><Icon name="photo" size={15} />
         {count > 0 ? `${formatNumber(count)} تصویر` : "بدون تصویر"}
       </span>
@@ -42,7 +44,10 @@ export default function ListingCard({ listing, assignments }) {
   const href = `/listing/${encodeURIComponent(listing.token)}`;
   const property = listing.property || {};
   const location = [...new Set([listing.neighborhood, listing.district].filter(Boolean))].join("، ");
-  const score = listing.scenarioScore || listing.marketScore;
+  const evidence = listing.listingEvidence;
+  const score = listing.scenarioScore || evidence?.score;
+  const scoreEvidence = listing.scenarioScore ? listing.scenarioEvidence : evidence?.score;
+  const showScore = ["available", "stale"].includes(scoreEvidence?.status) && Number.isFinite(score?.recommendation);
   const amenities = Object.entries(listing.amenities || {}).filter(([, present]) => present === true);
   const facts = [
     ["متراژ", Number.isFinite(property.area) ? `${formatNumber(property.area)} متر` : "—"],
@@ -56,13 +61,18 @@ export default function ListingCard({ listing, assignments }) {
           <p className="file-location"><Icon name="location" size={16} />{location || "مکان نامشخص"}</p>
           <h2><a href={href}>{listing.title || "آگهی بدون عنوان"}</a></h2>
         </div>
-        {score && <div className="file-score">
+        {showScore && <div className="file-score">
           <span>{listing.scenarioScore?.scenarioName || "امتیاز بازار"}</span>
           <strong>{formatNumber(score.recommendation)}</strong>
+          <small>اطمینان مدل {formatNumber(scoreEvidence.confidence)}٪</small>
+          {scoreEvidence.status === "stale" && <small>تحلیل قدیمی</small>}
           {Number.isFinite(score.rank) && <small>رتبهٔ {formatNumber(score.rank)}</small>}
         </div>}
       </div>
       <ListingPrice listing={listing} />
+      {!showScore && <p className="file-description">{scoreEvidence?.status === "insufficient-data" ? "داده کافی برای امتیاز وجود ندارد" : scoreEvidence?.status === "not-scored" ? "هنوز برای این فایل امتیازی تولید نشده" : "اطلاعات امتیاز در دسترس نیست"}</p>}
+      {showScore && <p className="file-description">{scoreExplanation(evidence?.score?.explanations?.[0]) || "دلیل امتیاز و اطلاعات مقایسه در جزئیات فایل قابل مشاهده است."}</p>}
+      <ListingEvidence evidence={evidence} compact />
       <dl className="file-specs">{facts.map(([label, value]) =>
         <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {listing.description && <p className="file-description">{listing.description}</p>}

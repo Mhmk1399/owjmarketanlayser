@@ -48,12 +48,14 @@ class MemoryIdentityRepository {
     return value;
   }
   async createSession(value) { this.sessions.set(value.digest, value); }
-  async getSession(digest) { return this.sessions.get(digest) || null; }
+  async getSession(digest) { const current = this.sessions.get(digest); return current ? { ...current } : null; }
   async updateSession(digest, value) {
     const current = this.sessions.get(digest);
-    if (current) Object.assign(current, value);
+    if (!current || current.revokedAt) return false;
+    Object.assign(current, value);
+    return true;
   }
-  async revokeSession(digest, now) { return this.updateSession(digest, { revokedAt: now }); }
+  async revokeSession(digest, now) { const current = this.sessions.get(digest); if (current) current.revokedAt = now; }
 }
 
 class MongoIdentityRepository {
@@ -64,7 +66,10 @@ class MongoIdentityRepository {
   }
   async createSession(value) { await AnalyticsSession.create(value); }
   async getSession(digest) { return AnalyticsSession.findOne({ digest }).lean(); }
-  async updateSession(digest, value) { await AnalyticsSession.updateOne({ digest }, { $set: value }); }
+  async updateSession(digest, value) {
+    const result = await AnalyticsSession.updateOne({ digest, revokedAt: null }, { $set: value });
+    return result.matchedCount === 1;
+  }
   async revokeSession(digest, now) { await AnalyticsSession.updateOne({ digest }, { $set: { revokedAt: now } }); }
 }
 
@@ -146,7 +151,8 @@ export class AnalyticsIdentityAdapter {
     const expiresAt = new Date(Math.min(verified.sessionExpiresAt.getTime(), now.getTime() + this.sessionLifetimeSeconds * 1_000));
     await this.repository.createSession({
       digest: this.digest(rawSession), subject: verified.subject, scopes: verified.scopes,
-      accountStatus: "active", authorizationCheckedAt: verified.authorizationCheckedAt,
+      accountStatus: "active", authorizationEstablishedAt: verified.authorizationCheckedAt,
+      authorizationCheckedAt: verified.authorizationCheckedAt,
       authorizationCacheMaxAgeSeconds: verified.authorizationCacheMaxAgeSeconds,
       expiresAt, revokedAt: null, createdAt: now,
     });
@@ -172,25 +178,33 @@ export class AnalyticsIdentityAdapter {
     if (!session || session.revokedAt || new Date(session.expiresAt) <= now) {
       return { ok: false, status: 401, error: "session-expired" };
     }
+    const establishedAt = new Date(session.authorizationEstablishedAt || session.createdAt);
+    if (!Number.isFinite(establishedAt.getTime())) {
+      await this.repository.revokeSession(digest, now);
+      return { ok: false, status: 401, error: "session-invalid" };
+    }
     const ageMs = now - new Date(session.authorizationCheckedAt);
     const cacheMs = Math.min(60, session.authorizationCacheMaxAgeSeconds || 0) * 1_000;
     if (forceFresh || ageMs > cacheMs) {
       try {
         const verified = await this.client.status({ subject: session.subject,
-          authorizationEstablishedAt: new Date(session.authorizationCheckedAt).toISOString(), requestId });
-        Object.assign(session, { scopes: verified.scopes, accountStatus: verified.accountStatus,
+          authorizationEstablishedAt: establishedAt.toISOString(), requestId });
+        const update = { scopes: verified.scopes, accountStatus: verified.accountStatus,
           authorizationCheckedAt: verified.authorizationCheckedAt,
           authorizationCacheMaxAgeSeconds: verified.authorizationCacheMaxAgeSeconds,
-          expiresAt: new Date(Math.min(new Date(session.expiresAt).getTime(), verified.sessionExpiresAt.getTime())) });
-        await this.repository.updateSession(digest, session);
+          expiresAt: new Date(Math.min(new Date(session.expiresAt).getTime(), verified.sessionExpiresAt.getTime())) };
+        if (!await this.repository.updateSession(digest, update)) {
+          return { ok: false, status: 401, error: "session-expired" };
+        }
+        Object.assign(session, update);
       } catch (error) {
-        await this.repository.revokeSession(digest, now);
-        return { ok: false, status: error.status === 403 ? 403 : 503, error: error.code || "identity-provider-unavailable" };
+        if ([401, 403, 404, 410].includes(error.status)) await this.repository.revokeSession(digest, now);
+        return { ok: false, status: [401, 403].includes(error.status) ? error.status : 503, error: error.code || "identity-provider-unavailable" };
       }
     }
     if (!session.scopes.includes(requiredScope)) return { ok: false, status: 403, error: "forbidden" };
     return { ok: true, principal: session.subject, scopes: session.scopes, session: this.publicSession(session),
-      authorizationEstablishedAt: new Date(session.createdAt).toISOString() };
+      authorizationEstablishedAt: establishedAt.toISOString() };
   }
 
   async current(request, response, { redirectUri, requestId }) {

@@ -1,0 +1,8 @@
+.listing-evidence { min-width: 0; padding: 14px; border: 1px solid #dfe7e4; border-radius: 12px; background: #f7faf9; color: #233b35; }
+.listing-evidence__status { margin: 0 0 9px; font-size: 13px; font-weight: 750; }
+.listing-evidence dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 9px 14px; margin: 0; }
+.listing-evidence dt { color: #536d64; font-size: 11px; line-height: 1.7; }
+.listing-evidence dd { margin: 2px 0 0; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+.listing-evidence__note { margin: 10px 0 0; font-size: 12px; line-height: 1.9; color: #536d64; }
+.listing-evidence--compact { padding: 10px; }
+.listing-evidence--compact dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }

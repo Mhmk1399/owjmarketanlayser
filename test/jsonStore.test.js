@@ -56,6 +56,7 @@ test("JSON store advances lifecycle only for exhaustively observed areas", async
     assert.equal(store.getListing("life-one").lifecycle.consecutiveMisses, run);
   }
   assert.equal(store.getListing("life-one").lifecycle.status, "removed");
+  assert.equal(store.getListing("life-one").lifecycle.removalReason, "repeated-absence");
   assert.equal(store.getListings({ activeOnly: true }).length, 0);
 });
 

@@ -75,6 +75,15 @@ test("content fingerprint records publication, image, advertiser and quality cha
   assert.notEqual(base.contentFingerprint, changed.contentFingerprint);
 });
 
+test("only an observed content change sets a change timestamp", () => {
+  const first = toPublicMarketListing(normalizedFixture(), null, "2026-01-01T00:00:00.000Z");
+  assert.equal(first.lifecycle.lastContentChangedAt, null);
+  const same = toPublicMarketListing(normalizedFixture(), first, "2026-01-02T00:00:00.000Z");
+  assert.equal(same.lifecycle.lastContentChangedAt, null);
+  const changed = toPublicMarketListing(normalizedFixture({ title: "عنوان تازه" }), same, "2026-01-03T00:00:00.000Z");
+  assert.equal(changed.lifecycle.lastContentChangedAt, "2026-01-03T00:00:00.000Z");
+});
+
 test("advertiser classification separates personal files from real-estate businesses", () => {
   const personal = toPublicMarketListing(normalizedFixture({ advertiser: { type: "شخصی", isBusiness: false } }));
   const business = toPublicMarketListing(normalizedFixture({ advertiser: { type: "مشاور املاک", isBusiness: true } }));

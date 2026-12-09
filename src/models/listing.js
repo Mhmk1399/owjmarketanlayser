@@ -37,6 +37,7 @@ const lifecycleSchema = new Schema({
   status: { type: String, required: true, enum: ["active", "not-seen", "possibly-removed", "removed"] },
   detailFetchedAt: nullable(Date), lastDiscoveredAt: nullable(Date), lastConfirmedRunId: nullable(String),
   lastContentChangedAt: nullable(Date), consecutiveMisses: { type: Number, required: true, min: 0 }, removedAt: nullable(Date),
+  removalReason: { type: String, enum: ["policy", "repeated-absence", null], default: null },
   lastReconciledCycleId: nullable(String),
 }, strict);
 const nearbyPlaceSchema = new Schema({

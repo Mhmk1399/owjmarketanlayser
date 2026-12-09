@@ -12,6 +12,7 @@ const serviceToken = "synthetic-service-token";
 
 async function setup(t) {
   const requests = [];
+  let outage = false;
   const client = new WebIdentityClient({
     exchangeUrl: "http://web:3000/api/internal/v1/analytics/exchange",
     statusUrl: "http://web:3000/api/internal/v1/analytics/identity/status",
@@ -19,6 +20,7 @@ async function setup(t) {
     fetchImpl: async (url, options) => {
       const body = JSON.parse(options.body);
       requests.push({ url, options, body });
+      if (outage) throw new Error("connection failed");
       if (body.token === "forbidden") return Response.json({ error: "staff-required" }, { status: 403 });
       if (body.token === "missing") return Response.json({ error: { code: "listing-not-found" } }, { status: 404 });
       const tokens = body.tokens || [body.token];
@@ -50,7 +52,7 @@ async function setup(t) {
       body: JSON.stringify(body),
     },
   );
-  return { requests, request };
+  return { requests, request, setOutage: value => { outage = value; } };
 }
 
 test("bridges self-assignments with the session identity and exposes only staff names and a panel link", async (t) => {
@@ -72,6 +74,20 @@ test("bridges self-assignments with the session identity and exposes only staff 
   assert.deepEqual(upstream.body, { version: 1, action: "assign", subject, token: "file-one", authorizationEstablishedAt: originalTime.toISOString() });
   assert.equal((await request("summary", { tokens: ["file-one", "file-one", "file-two"] })).status, 200);
   assert.deepEqual(requests[1].body.tokens, ["file-one", "file-two"]);
+});
+
+test("an assignment outage has a tracking ID and can be retried after recovery", async (t) => {
+  const { request, requests, setOutage } = await setup(t);
+  setOutage(true);
+  const failed = await request("assign", { token: "file-one" });
+  assert.equal(failed.status, 503);
+  const body = await failed.json();
+  assert.match(body.requestId, /^[A-Za-z0-9._:-]{1,128}$/);
+  assert.equal(requests[0].options.headers["x-request-id"], body.requestId);
+  setOutage(false);
+  const recovered = await request("assign", { token: "file-one" });
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).listings[0].assignedToMe, true);
 });
 
 test("rosters and assignments require an individual same-origin Web session and bounded JSON", async (t) => {

@@ -6,6 +6,7 @@ import { buildScoreDetail, buildScoringAnalytics, buildScoringWorkshop } from ".
 import { buildLocationView } from "./locationViews.js";
 import { fetchNearbyPlaces } from "../services/neshanPlaces.js";
 import { buildDataQualityBaseline } from "./dataQuality.js";
+import { describeListingEvidence, listingEvidenceRunId } from "./listingEvidence.js";
 import { calculateSavedScenario, scenarioDocument } from "../scoring/scenarioService.js";
 import { assertBuyerCriteriaPrivacy, BUYER_MATCH_AMENITIES, normalizeBuyerMatchRequest } from "../search/buyerMatcher.js";
 import { normalizeListingPage } from "../storage/listingPagination.js";
@@ -262,6 +263,20 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
   const scoredDocumentCache = { value: null, expiresAt: 0, pending: null };
   const scenarioCalculationCache = new Map();
   const openaiVoice = new OpenAIVoiceService({ apiKey: config.openaiApiKey, options: config.openai });
+  const annotateListings = async (listings) => {
+    let context = null;
+    if (typeof store.listingEvidenceBatch === "function" && listings.length) {
+      try { context = await store.listingEvidenceBatch(listings, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 }); }
+      catch { logger.warn("listing.evidence.unavailable", "Listing evidence is temporarily unavailable"); }
+    }
+    return listings.map((listing) => ({
+      ...externalListing(listing),
+      listingEvidence: describeListingEvidence(listing,
+        context?.scoreAvailable ? context.scores.get(listing.token) || null : undefined,
+        context?.runs.get(listingEvidenceRunId(listing)) || null),
+      ...(listing.scenarioScore ? { scenarioEvidence: describeListingEvidence(listing, listing.scenarioScore).score } : {}),
+    }));
+  };
   const loadScoredDocument = async () => {
     if (typeof store.latestScoredListings === "function") {
       const latest = await store.latestScoredListings();
@@ -731,6 +746,18 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           ? await store.scoredListingSnapshot(scoreDetailMatch[1], { modelId: document.source?.modelId })
           : null;
         const detail = buildScoreDetail(document, scoreDetailMatch[1], fullListing);
+        if (detail) {
+          const current = typeof store.publicListing === "function"
+            ? await store.publicListing(scoreDetailMatch[1], { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
+            : typeof store.getListing === "function" ? store.getListing(scoreDetailMatch[1]) : null;
+          if (current) {
+            const [annotated] = await annotateListings([current]);
+            detail.listingEvidence = {
+              ...annotated.listingEvidence,
+              score: describeListingEvidence(current, { ...detail.listing.scores, generatedAt: detail.generatedAt }).score,
+            };
+          } else detail.listingEvidence = { score: { status: "unavailable" } };
+        }
         return detail
           ? sendJson(response, 200, detail)
           : sendJson(response, 404, { error: "scored-listing-not-found", token: scoreDetailMatch[1] });
@@ -840,13 +867,14 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           .filter((row) => matchesScoreCriteria(row, options, { scenario: true }))
           .map((row) => [row.token, row]));
         const page = await store.queryListings({ ...options, rankedTokens: [...byToken.keys()] });
-        const listings = page.listings.map((listing) => {
+        const scenarioListings = page.listings.map((listing) => {
           const row = byToken.get(listing.token);
           return {
-            ...externalListing(listing),
+            ...listing,
             scenarioScore: {
               scenarioId: calculated.scenarioId, scenarioName: calculated.name,
               rank: row.scenario.rank, recommendation: row.scenario.recommendation,
+              confidence: row.scores.confidence, generatedAt: scoredDocument.generatedAt,
               band: row.scenario.band, dealValue: row.scenario.dealValue,
               propertyQuality: row.scenario.property.score,
               neighborhoodScore: row.scenario.neighborhoodScore,
@@ -855,6 +883,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
             },
           };
         });
+        const listings = await annotateListings(scenarioListings);
         return sendJson(response, 200, {
           scenario: { scenarioId: calculated.scenarioId, name: calculated.name, description: calculated.description },
           summary: calculated.summary, total: page.total, offset, limit, listings,
@@ -974,7 +1003,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           return sendJson(response, 200, {
             schemaVersion: "1.0.0", generatedAt: new Date().toISOString(), total: result.total,
             offset, limit, hasMore: offset + result.listings.length < result.total,
-            listings: result.listings.map(externalListing),
+            listings: await annotateListings(result.listings),
           }, { maximumBytes: 1_048_576 });
         }
         const all = store.getListings().filter((listing) => {
@@ -999,7 +1028,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           offset,
           limit,
           hasMore: offset + Math.min(limit, Math.max(0, all.length - offset)) < all.length,
-          listings: all.slice(offset, offset + limit).map(externalListing),
+          listings: await annotateListings(all.slice(offset, offset + limit)),
         });
       }
 
@@ -1009,7 +1038,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           ? await store.publicListing(publicListingMatch[1], { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
           : store.getListing(publicListingMatch[1]);
         return listing
-          ? sendJson(response, 200, externalListing(listing), { maximumBytes: 1_048_576 })
+          ? sendJson(response, 200, (await annotateListings([listing]))[0], { maximumBytes: 1_048_576 })
           : sendJson(response, 404, { error: "listing-not-found", token: publicListingMatch[1] });
       }
 
@@ -1018,7 +1047,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         try {
           const result = await crawler.refetchListing(refetchListingMatch[1]);
           return result
-            ? sendJson(response, 200, { changed: result.changed, listing: externalListing(result.listing) })
+            ? sendJson(response, 200, { changed: result.changed, listing: (await annotateListings([result.listing]))[0] })
             : sendJson(response, 404, { error: "listing-not-found", token: refetchListingMatch[1] });
         } catch (error) {
           logger.warn("http.listing.refetch.failed", "Manual public listing refetch failed", {

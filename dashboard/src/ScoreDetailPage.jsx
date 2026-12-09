@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { scoreExplanation } from "./scoreExplanation.js";
 import { SortableTh, TableTools, useTableView } from "./tableTools.jsx";
 import {
   AppFooter,
@@ -850,6 +851,9 @@ export default function ScoreDetailPage({ token }) {
 
   if (!data && !error) return <LoadingPage />;
   if (error) return <ErrorPage message={error} />;
+  if (["insufficient-data", "unavailable"].includes(data.listingEvidence?.score?.status)) {
+    return <ErrorPage message={data.listingEvidence.score.status === "insufficient-data" ? "داده کافی برای تحلیل معتبر این آگهی وجود ندارد." : "وضعیت فعلی این آگهی قابل بررسی نیست."} />;
+  }
 
   const item = data.listing;
   const scoreTone = tone(item.scores.recommendation);
@@ -883,6 +887,7 @@ export default function ScoreDetailPage({ token }) {
         tabIndex={-1}
         style={{ maxWidth: 1400, margin: "0 auto", padding: "24px 28px 80px" }}
       >
+        {data.listingEvidence?.score?.status === "stale" && <p role="status" style={{ padding: 14, borderRadius: 10, background: "#fff4dd", color: "#6e4100", lineHeight: 1.8 }}>این تحلیل قدیمی است یا اطلاعات آگهی پس از محاسبه تغییر کرده است؛ پیش از تصمیم‌گیری دوباره بررسی کنید.</p>}
         {/* Breadcrumb */}
         <a
           href="/#scored-listings"
@@ -1363,7 +1368,7 @@ export default function ScoreDetailPage({ token }) {
                   >
                     <Icon name="check" size={16} />
                   </span>
-                  <span>{text}</span>
+                  <span>{scoreExplanation(text)}</span>
                 </li>
               ))}
             </ul>

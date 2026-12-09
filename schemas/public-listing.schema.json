@@ -284,7 +284,8 @@
         "lastReconciledCycleId": { "type": ["string", "null"] },
         "lastContentChangedAt": { "type": ["string", "null"], "format": "date-time" },
         "consecutiveMisses": { "type": "integer", "minimum": 0 },
-        "removedAt": { "type": ["string", "null"], "format": "date-time" }
+        "removedAt": { "type": ["string", "null"], "format": "date-time" },
+        "removalReason": { "enum": ["policy", "repeated-absence", null] }
       }
     },
     "firstSeenAt": { "type": "string", "format": "date-time" },

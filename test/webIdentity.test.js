@@ -84,6 +84,50 @@ test("sensitive authorization forces current Web status and fails closed", async
   assert.equal(statusChecks, 1);
 });
 
+test("revalidation keeps the original session time so revoked sessions cannot be revived", async () => {
+  const started = new Date(Date.now() - 20 * 60_000);
+  const lastChecked = new Date(Date.now() - 2 * 60_000);
+  const revoked = new Date(Date.now() - 10 * 60_000);
+  let observed;
+  const adapter = new AnalyticsIdentityAdapter({
+    enabled: true, dashboardOrigin: origin, allowedRedirectUris: [redirectUri],
+    sessionSecret: "another-session-secret-000000000000000", allowInsecureLocalCookie: true,
+    client: { configured: true, async status({ authorizationEstablishedAt }) {
+      observed = new Date(authorizationEstablishedAt);
+      if (observed <= revoked) throw Object.assign(new Error("revoked"), { status: 401, code: "TOKEN_REVOKED" });
+      return identity();
+    } },
+  });
+  await adapter.repository.createSession({ digest: adapter.digest("test-session"), subject: identity().subject,
+    scopes: ["analytics:read"], authorizationCheckedAt: lastChecked, authorizationCacheMaxAgeSeconds: 60,
+    createdAt: started, expiresAt: new Date(Date.now() + 60_000), revokedAt: null });
+  const result = await adapter.authenticate({ headers: { cookie: "owj_analytics_session=test-session" } }, { forceFresh: true });
+  assert.equal(observed.toISOString(), started.toISOString());
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 401);
+  assert.ok((await adapter.repository.getSession(adapter.digest("test-session"))).revokedAt);
+});
+
+test("a transient Web outage denies access without permanently revoking the Analytics session", async () => {
+  let available = false;
+  const adapter = new AnalyticsIdentityAdapter({
+    enabled: true, dashboardOrigin: origin, allowedRedirectUris: [redirectUri],
+    sessionSecret: "another-session-secret-000000000000000", allowInsecureLocalCookie: true,
+    client: { configured: true, async status() {
+      if (!available) throw Object.assign(new Error("unavailable"), { status: 503, code: "unavailable" });
+      return identity();
+    } },
+  });
+  await adapter.repository.createSession({ digest: adapter.digest("outage-session"), subject: identity().subject,
+    scopes: ["analytics:read"], authorizationCheckedAt: new Date(Date.now() - 120_000), authorizationCacheMaxAgeSeconds: 60,
+    createdAt: new Date(Date.now() - 180_000), expiresAt: new Date(Date.now() + 60_000), revokedAt: null });
+  const request = { headers: { cookie: "owj_analytics_session=outage-session" } };
+  assert.equal((await adapter.authenticate(request, { forceFresh: true })).status, 503);
+  assert.equal((await adapter.repository.getSession(adapter.digest("outage-session"))).revokedAt, null);
+  available = true;
+  assert.equal((await adapter.authenticate(request, { forceFresh: true })).ok, true);
+});
+
 test("Web identity client sends only the bounded service contract", async () => {
   let captured;
   const client = new WebIdentityClient({
@@ -98,5 +142,50 @@ test("Web identity client sends only the bounded service contract", async () => 
   assert.equal(captured.url, "http://web/exchange");
   assert.equal(captured.options.headers["x-owj-service"], "owj-analytics");
   assert.deepEqual(Object.keys(captured.body).sort(), ["code", "codeVerifier", "redirectUri", "state", "version"]);
+});
+
+test("keeps the Web-issued authorization time across subsequent refreshes", async () => {
+  const established = new Date(Date.now() - 40_000);
+  const checked = new Date();
+  let observed = [];
+  const adapter = new AnalyticsIdentityAdapter({
+    enabled: true, dashboardOrigin: origin, allowedRedirectUris: [redirectUri],
+    sessionSecret: "another-session-secret-000000000000000", allowInsecureLocalCookie: true,
+    client: { configured: true, async status(input) { observed.push(input.authorizationEstablishedAt); return identity(); } },
+  });
+  await adapter.repository.createSession({ digest: adapter.digest("fresh-session"), subject: identity().subject,
+    scopes: ["analytics:read"], authorizationEstablishedAt: established, authorizationCheckedAt: checked,
+    authorizationCacheMaxAgeSeconds: 60, createdAt: checked, expiresAt: new Date(Date.now() + 60_000), revokedAt: null });
+  const request = { headers: { cookie: "owj_analytics_session=fresh-session" } };
+  assert.equal((await adapter.authenticate(request, { forceFresh: true })).ok, true);
+  assert.equal((await adapter.authenticate(request, { forceFresh: true })).ok, true);
+  assert.deepEqual(observed, [established.toISOString(), established.toISOString()]);
+});
+
+test("a slow successful refresh cannot resurrect a concurrently revoked session", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let entered;
+  const waiting = new Promise((resolve) => { entered = resolve; });
+  let calls = 0;
+  const adapter = new AnalyticsIdentityAdapter({
+    enabled: true, dashboardOrigin: origin, allowedRedirectUris: [redirectUri],
+    sessionSecret: "another-session-secret-000000000000000", allowInsecureLocalCookie: true,
+    client: { configured: true, async status() {
+      calls += 1;
+      if (calls === 1) { entered(); await gate; return identity(); }
+      throw Object.assign(new Error("revoked"), { status: 401, code: "TOKEN_REVOKED" });
+    } },
+  });
+  await adapter.repository.createSession({ digest: adapter.digest("race-session"), subject: identity().subject,
+    scopes: ["analytics:read"], authorizationCheckedAt: new Date(), authorizationCacheMaxAgeSeconds: 60,
+    createdAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 60_000), revokedAt: null });
+  const request = { headers: { cookie: "owj_analytics_session=race-session" } };
+  const slow = adapter.authenticate(request, { forceFresh: true });
+  await waiting;
+  assert.equal((await adapter.authenticate(request, { forceFresh: true })).status, 401);
+  release();
+  assert.equal((await slow).ok, false);
+  assert.ok((await adapter.repository.getSession(adapter.digest("race-session"))).revokedAt);
 });
 

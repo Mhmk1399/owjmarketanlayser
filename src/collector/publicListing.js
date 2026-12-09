@@ -491,9 +491,11 @@ export function toPublicMarketListing(
     coveragePercent: Math.round((present.length / coverageFields.length) * 100),
   };
   listing.contentFingerprint = fingerprintFor(listing);
-  listing.lifecycle.lastContentChangedAt = existing?.contentFingerprint === listing.contentFingerprint
-    ? existing?.lifecycle?.lastContentChangedAt ?? existing?.lastSeenAt ?? now
-    : now;
+  listing.lifecycle.lastContentChangedAt = !existing?.contentFingerprint
+    ? null
+    : existing.contentFingerprint === listing.contentFingerprint
+      ? existing.lifecycle?.lastContentChangedAt ?? null
+      : now;
   return validatePublicMarketListing(listing);
 }
 

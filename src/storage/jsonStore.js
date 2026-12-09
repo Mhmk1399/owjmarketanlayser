@@ -103,10 +103,10 @@ function migrateListing(listing) {
     },
     lifecycle: migrated.lifecycle ?? {
       status: "active",
-      detailFetchedAt: migrated.lastSeenAt ?? null,
+      detailFetchedAt: null,
       lastDiscoveredAt: migrated.lastSeenAt ?? null,
       lastConfirmedRunId: null,
-      lastContentChangedAt: migrated.lastSeenAt ?? null,
+      lastContentChangedAt: null,
       consecutiveMisses: 0,
       removedAt: null,
     },
@@ -191,6 +191,7 @@ export class JsonMarketStore {
         lastConfirmedRunId: runId,
         consecutiveMisses: 0,
         removedAt: null,
+        removalReason: null,
         lastReconciledCycleId: existing?.lifecycle?.lastReconciledCycleId || null,
       },
     };
@@ -256,6 +257,7 @@ export class JsonMarketStore {
         lastConfirmedRunId: runId,
         consecutiveMisses: 0,
         removedAt: null,
+        removalReason: null,
       },
     };
     this.listings.set(token, merged);
@@ -283,6 +285,7 @@ export class JsonMarketStore {
         lastConfirmedRunId: runId,
         consecutiveMisses: Math.max(3, existing.lifecycle?.consecutiveMisses || 0),
         removedAt: existing.lifecycle?.removedAt || observedAt,
+        removalReason: "policy",
       },
     };
     this.listings.set(token, merged);
@@ -316,13 +319,14 @@ export class JsonMarketStore {
     const summary = { active: 0, notSeen: 0, possiblyRemoved: 0, removed: 0 };
     for (const [token, listing] of this.listings) {
       const areaId = Number(listing.crawlPartition?.area?.id);
-      if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) ||
+      if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) || listing.lifecycle?.removalReason === "policy" ||
           listing.lifecycle?.lastReconciledCycleId === runId || listing.lifecycle?.lastConfirmedRunId === runId) continue;
       const misses = (listing.lifecycle?.consecutiveMisses || 0) + 1;
       const status = nextLifecycleStatus(misses, removalThreshold);
       const merged = { ...listing, lifecycle: {
         ...listing.lifecycle, status, consecutiveMisses: misses,
         removedAt: status === "removed" ? listing.lifecycle?.removedAt || now : null,
+        removalReason: status === "removed" ? "repeated-absence" : null,
         lastConfirmedRunId: listing.lifecycle?.lastConfirmedRunId ?? null,
         lastReconciledCycleId: runId,
       } };

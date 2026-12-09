@@ -7,6 +7,9 @@ const analyticsSessionSchema = new Schema({
   subject: { type: String, required: true, match: /^[a-f0-9]{24}$/ },
   scopes: { type: [String], required: true, default: [] },
   accountStatus: { type: String, required: true, enum: ["active"] },
+  // This is the original Web authorization, never the latest cache refresh.
+  // Older sessions use createdAt as a backwards-compatible fallback.
+  authorizationEstablishedAt: { type: Date, default: null },
   authorizationCheckedAt: { type: Date, required: true },
   authorizationCacheMaxAgeSeconds: { type: Number, required: true, min: 0, max: 60 },
   expiresAt: { type: Date, required: true },

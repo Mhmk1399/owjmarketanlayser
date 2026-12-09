@@ -86,6 +86,7 @@ test("Mongo lifecycle reconciliation streams completed-area records independentl
     { token: "unknown", crawlPartition: { area: { id: 101 } } },
     { token: "observed-one", subcategory: "buy-residential-apartment", contentFingerprint: "b".repeat(64), pricing: { price: 1 }, lastSeenAt: "2026-11-20T00:00:00.000Z",
       crawlPartition: { area: { id: 101 } }, lifecycle: { status: "active", consecutiveMisses: 0, lastDiscoveredAt: null } },
+    { token: "policy-excluded", subcategory: "buy-residential-apartment", crawlPartition: { area: { id: 101 } }, lifecycle: { status: "removed", removalReason: "policy", consecutiveMisses: 3 } },
   ];
   const query = {
     select() { return this; }, lean() { return this; },
@@ -259,4 +260,38 @@ test("valuation distinguishes a missing model from a missing listing without fab
   const missing = await missingListing.listingValuation("absent");
   assert.equal(missing.valuationStatus, "missing-listing");
   assert.equal(missing.estimatedPrice, null);
+});
+
+test("valuation uses the detail check instead of recent discovery and never returns a history-only estimate", async () => {
+  const chain = (value) => ({ select() { return this; }, maxTimeMS() { return this; }, async lean() { return value; } });
+  let outcome = "scoring-ready";
+  const store = new MongoMarketStore({}, logger, {
+    modelVersionModel: { findOne: () => chain({ modelId: "model", version: "v1", generatedAt: new Date() }) },
+    listingModel: { findOne: () => chain({ lastSeenAt: new Date(), lifecycle: { status: "active", detailFetchedAt: new Date(Date.now() - 20 * 86400000) }, quality: { outcome } }) },
+    listingScoreModel: { findOne: () => chain({ generatedAt: new Date(), recommendation: 80, confidence: 60, snapshot: { valuation: { predictedPrice: 100 } } }) },
+  });
+  const oldDetail = await store.listingValuation("one");
+  assert.equal(oldDetail.valuationStatus, "stale");
+  assert.ok(new Date(oldDetail.dataFreshness) < new Date(oldDetail.lastSeenAt));
+  outcome = "history-only";
+  const insufficient = await store.listingValuation("one");
+  assert.equal(insufficient.valuationStatus, "insufficient-market-data");
+  assert.equal(insufficient.estimatedPrice, null);
+});
+
+test("listing evidence fetches only page tokens and run ids; failed score reads remain unavailable", async () => {
+  const calls = [];
+  const chain = (value) => ({ select() { return this; }, maxTimeMS() { return this; }, limit() { return this; }, async lean() { return value; } });
+  const store = new MongoMarketStore({}, logger, {
+    crawlRunModel: { find: (query) => { calls.push(query); return chain([{ runId: "r1", status: "completed", snapshot: { completeness: { status: "partial" } } }]); } },
+    modelVersionModel: { findOne: () => chain({ modelId: "m1" }) },
+    listingScoreModel: { find: (query) => { calls.push(query); return chain([{ token: "one", confidence: 60, recommendation: 75 }]); } },
+  });
+  const result = await store.listingEvidenceBatch([{ token: "one", lifecycle: { lastConfirmedRunId: "r1" } }]);
+  assert.deepEqual(calls, [{ runId: { $in: ["r1"] } }, { modelId: "m1", token: { $in: ["one"] } }]);
+  assert.equal(result.runs.get("r1").snapshot.completeness.status, "partial");
+  assert.equal(result.scores.get("one").recommendation, 75);
+  assert.equal(result.scoreAvailable, true);
+  store.modelVersionModel.findOne = () => { throw new Error("offline"); };
+  assert.equal((await store.listingEvidenceBatch([{ token: "one" }])).scoreAvailable, false);
 });

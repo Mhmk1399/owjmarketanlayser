@@ -15,6 +15,7 @@ import { DurableCrawlQueue } from "../collector/durableCrawlQueue.js";
 import { ListingActivity } from "../models/listingActivity.js";
 import { listingActivities, lifecycleActivities, possiblePropertyLink } from "../collector/listingHistory.js";
 import { ListingPropertyLink } from "../models/listingPropertyLink.js";
+import { describeListingEvidence, listingEvidenceRunId } from "../api/listingEvidence.js";
 import { cleanListings } from "../scoring/cleanListings.js";
 import { buildMarketMetricsPipeline, normalizeMarketMetrics } from "./marketMetrics.js";
 import {
@@ -390,6 +391,36 @@ export class MongoMarketStore extends JsonMarketStore {
     return document ? plain(document) : null;
   }
 
+  // Bounded by the already-paginated listings; never load the score population.
+  async listingEvidenceBatch(listings, { queryMaxTimeMs = 2_000 } = {}) {
+    const tokens = [...new Set(listings.map((item) => item.token).filter(Boolean))].slice(0, 40);
+    const runIds = [...new Set(listings.map(listingEvidenceRunId).filter(Boolean))].slice(0, 40);
+    const result = { scores: new Map(), runs: new Map(), scoreAvailable: false };
+    const readRuns = async () => {
+      if (!runIds.length) return;
+      const rows = await this.crawlRunModel.find({ runId: { $in: runIds } })
+        .select({ runId: 1, status: 1, "snapshot.completeness": 1 }).maxTimeMS(queryMaxTimeMs).lean();
+      for (const row of rows) result.runs.set(row.runId, plain(row));
+    };
+    const readScores = async () => {
+      if (!tokens.length) { result.scoreAvailable = true; return; }
+      const active = await this.modelVersionModel.findOne({ kind: "batch-price", status: "active" })
+        .select({ modelId: 1, generatedAt: 1 }).maxTimeMS(queryMaxTimeMs).lean();
+      if (active) {
+        const rows = await this.listingScoreModel.find({ modelId: active.modelId, token: { $in: tokens } })
+          .select({ token: 1, generatedAt: 1, recommendation: 1, confidence: 1, rank: 1, band: 1, "snapshot.explanations": { $slice: 2 } })
+          .limit(tokens.length).maxTimeMS(queryMaxTimeMs).lean();
+        for (const row of rows) result.scores.set(row.token, plain(row));
+      }
+      result.scoreAvailable = true;
+    };
+    await Promise.all([
+      readRuns().catch(() => this.logger?.warn("listing.evidence.run-unavailable", "Crawl run evidence is unavailable")),
+      readScores().catch(() => this.logger?.warn("listing.evidence.score-unavailable", "Score evidence is unavailable")),
+    ]);
+    return result;
+  }
+
   async matchBuyerRequirement(requirement, {
     limit = 30, cursor = null, candidateLimit = 500, queryMaxTimeMs = 2_000,
   } = {}) {
@@ -533,6 +564,7 @@ export class MongoMarketStore extends JsonMarketStore {
         lastConfirmedRunId: runId,
         consecutiveMisses: 0,
         removedAt: null,
+        removalReason: null,
         lastReconciledCycleId: existing?.lifecycle?.lastReconciledCycleId || null,
       },
     };
@@ -589,6 +621,7 @@ export class MongoMarketStore extends JsonMarketStore {
         lastConfirmedRunId: runId,
         consecutiveMisses: 0,
         removedAt: null,
+        removalReason: null,
       },
     };
     const persist = async (session = null) => {
@@ -612,6 +645,7 @@ export class MongoMarketStore extends JsonMarketStore {
       lastConfirmedRunId: runId,
       consecutiveMisses: Math.max(3, existing.lifecycle?.consecutiveMisses || 0),
       removedAt: existing.lifecycle?.removedAt || observedAt,
+      removalReason: "policy",
     };
     await this.mongoOperation("listing.policy-exclude", () => this.listingModel.updateOne(
       { token },
@@ -639,6 +673,7 @@ export class MongoMarketStore extends JsonMarketStore {
         ...scope,
         "lifecycle.lastReconciledCycleId": { $ne: runId },
         "lifecycle.lastConfirmedRunId": { $ne: runId },
+        "lifecycle.removalReason": { $ne: "policy" },
       });
       if (typeof query?.select === "function" && typeof query?.lean === "function") {
         const cursor = query.select({
@@ -653,13 +688,14 @@ export class MongoMarketStore extends JsonMarketStore {
     for await (const listing of cachedOrStreamed(this)) {
       const token = listing.token;
       const areaId = Number(listing.crawlPartition?.area?.id);
-      if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) ||
+      if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) || listing.lifecycle?.removalReason === "policy" ||
           listing.lifecycle?.lastReconciledCycleId === runId || listing.lifecycle?.lastConfirmedRunId === runId) continue;
       const misses = (listing.lifecycle?.consecutiveMisses || 0) + 1;
       const status = nextLifecycleStatus(misses, removalThreshold);
       const merged = { ...listing, lifecycle: {
         ...listing.lifecycle, status, consecutiveMisses: misses,
         removedAt: status === "removed" ? listing.lifecycle?.removedAt || now : null,
+        removalReason: status === "removed" ? "repeated-absence" : null,
         lastConfirmedRunId: listing.lifecycle?.lastConfirmedRunId ?? null,
         lastReconciledCycleId: runId,
       } };
@@ -923,12 +959,12 @@ export class MongoMarketStore extends JsonMarketStore {
     const [active, listing] = await this.mongoOperation("valuation.context", () => Promise.all([
       this.modelVersionModel.findOne({ kind: "batch-price", status: "active" })
         .select({ modelId: 1, version: 1, generatedAt: 1, metrics: 1 }).maxTimeMS(queryMaxTimeMs).lean(),
-      this.listingModel.findOne({ token }).select({ lastSeenAt: 1, quality: 1 }).maxTimeMS(queryMaxTimeMs).lean(),
+      this.listingModel.findOne({ token }).select({ lastSeenAt: 1, lifecycle: 1, quality: 1 }).maxTimeMS(queryMaxTimeMs).lean(),
     ]));
     if (!listing) return { token, valuationStatus: "missing-listing", scoringStatus: "missing-listing",
       estimatedPrice: null, estimatedPricePerMeter: null };
     if (!active) return { token, valuationStatus: "no-active-model", scoringStatus: "not-ready",
-      estimatedPrice: null, estimatedPricePerMeter: null, dataFreshness: listing.lastSeenAt, quality: listing.quality };
+      estimatedPrice: null, estimatedPricePerMeter: null, dataFreshness: listing.lifecycle?.detailFetchedAt || null, quality: listing.quality };
     const score = await this.mongoOperation("valuation.score", () =>
       this.listingScoreModel.findOne({ modelId: active.modelId, token })
         .select({ scoringVersion: 1, generatedAt: 1, recommendation: 1, confidence: 1, risk: 1,
@@ -936,10 +972,13 @@ export class MongoMarketStore extends JsonMarketStore {
     if (!score) return { token,
       valuationStatus: listing.quality?.outcome === "history-only" ? "insufficient-market-data" : "unavailable",
       scoringStatus: "not-ready", estimatedPrice: null, estimatedPricePerMeter: null,
-      modelId: active.modelId, modelVersion: active.version, dataFreshness: listing.lastSeenAt, quality: listing.quality };
+      modelId: active.modelId, modelVersion: active.version, dataFreshness: listing.lifecycle?.detailFetchedAt || null, quality: listing.quality };
     const generatedAt = score.generatedAt || active.generatedAt;
-    const stale = Date.now() - new Date(generatedAt).getTime() > 30 * 86_400_000
-      || Date.now() - new Date(listing.lastSeenAt).getTime() > 14 * 86_400_000;
+    const evidence = describeListingEvidence(listing, { ...score, generatedAt });
+    if (evidence.score.status === "insufficient-data") return { token, valuationStatus: "insufficient-market-data", scoringStatus: "not-ready",
+      estimatedPrice: null, estimatedPricePerMeter: null, modelId: active.modelId, modelVersion: active.version,
+      dataFreshness: evidence.lastDetailCheckAt, quality: listing.quality };
+    const stale = evidence.score.status !== "available";
     return {
       token,
       valuationStatus: stale ? "stale" : "available",
@@ -952,7 +991,9 @@ export class MongoMarketStore extends JsonMarketStore {
       recommendation: score.recommendation,
       risk: score.risk,
       propertyQuality: score.propertyQuality,
-      dataFreshness: listing.lastSeenAt,
+      dataFreshness: evidence.lastDetailCheckAt,
+      lastSeenAt: evidence.lastSeenAt,
+      lastObservedChangeAt: evidence.lastObservedChangeAt,
       generatedAt,
       quality: listing.quality,
       comparableDataQuality: score.snapshot?.evidence?.comparableDataQuality

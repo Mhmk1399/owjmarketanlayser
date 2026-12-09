@@ -13,6 +13,9 @@ import {
 import NeshanListingMap from "./NeshanListingMap.jsx";
 import ListingImageGallery from "./ListingImageGallery.jsx";
 import ListingDecisionSummary from "./ListingDecisionSummary.jsx";
+import ListingEvidence from "./ListingEvidence.jsx";
+import { describeListingEvidence } from "../../src/api/listingEvidence.js";
+import { scoreExplanation } from "./scoreExplanation.js";
 const advertiserLabels = {
   personal: "فایل شخصی",
   "real-estate-business": "مشاور املاک",
@@ -1114,7 +1117,11 @@ export default function SavedListingDetailPage({ token }) {
     );
   const property = listing.property || {};
   const pricing = listing.pricing || {};
-  const scored = scoreDetail?.listing?.scores ? scoreDetail.listing : null;
+  const scoreFacts = scoreDetail?.listing?.scores;
+  const scoreEvidence = scoreFacts ? describeListingEvidence(listing, {
+    recommendation: scoreFacts.recommendation, confidence: scoreFacts.confidence, generatedAt: scoreDetail.generatedAt,
+  }).score : listing.listingEvidence?.score;
+  const scored = scoreFacts && ["available", "stale"].includes(scoreEvidence?.status) ? scoreDetail.listing : null;
   const formula = scored?.formula;
   return (
     <div className="owj-detail-page" dir="rtl">
@@ -1144,9 +1151,10 @@ export default function SavedListingDetailPage({ token }) {
                 <span className={`score-tag score-tag--${scored.scores.band}`}>
                   امتیاز اصلی {formatNumber(scored.scores.recommendation)} ·{" "}
                   {scoreBandLabels[scored.scores.band]}
+                  {scoreEvidence.status === "stale" ? " · تحلیل قدیمی" : ""}
                 </span>
               )}
-              {scenarioScores.map((item) => (
+              {scored && scenarioScores.map((item) => (
                 <span
                   className="score-tag score-tag--scenario"
                   key={item.scenarioId}
@@ -1193,7 +1201,10 @@ export default function SavedListingDetailPage({ token }) {
           </aside>
         </header>
         <ListingAssignment token={token} assignments={assignments} removed={listing.lifecycle?.status === "removed"} />
-        <ListingDecisionSummary listing={listing} scoreDetail={scoreDetail} scoreLoading={scoreLoading} />
+        <ListingEvidence evidence={listing.listingEvidence} />
+        {!scoreLoading && !scored && <p role="status">{scoreEvidence?.status === "insufficient-data" ? "داده کافی برای محاسبه امتیاز این فایل وجود ندارد." : scoreEvidence?.status === "not-scored" ? "هنوز برای این فایل امتیازی تولید نشده است." : "اطلاعات امتیاز فعلاً در دسترس نیست."}</p>}
+        {scored && scoreEvidence.status === "stale" && <p role="status">این امتیاز مربوط به تحلیل قدیمی است یا اطلاعات فایل پس از تحلیل تغییر کرده؛ پیش از تصمیم‌گیری دوباره بررسی کنید.</p>}
+        <ListingDecisionSummary listing={listing} scoreDetail={scored ? scoreDetail : null} scoreLoading={scoreLoading} />
         <ListingImageGallery
           key={listing.token}
           images={listing.images}
@@ -1295,7 +1306,7 @@ export default function SavedListingDetailPage({ token }) {
               {!!scored.explanations?.length && (
                 <ul className="score-explanations">
                   {scored.explanations.map((text) => (
-                    <li key={text}>{persianText(text)}</li>
+                    <li key={text}>{persianText(scoreExplanation(text))}</li>
                   ))}
                 </ul>
               )}

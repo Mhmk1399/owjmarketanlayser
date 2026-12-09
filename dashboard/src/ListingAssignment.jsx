@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAnalyticsSession } from "./AuthGate.jsx";
+import { assignmentFailure } from "./assignmentFailure.js";
 import "./ListingAssignment.css";
 
 async function postAssignment(action, body, signal) {
@@ -8,7 +9,7 @@ async function postAssignment(action, body, signal) {
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw Object.assign(new Error("Assignment request failed"), { status: response.status });
+  if (!response.ok) throw await assignmentFailure(response);
   const payload = await response.json();
   if (!Array.isArray(payload.listings)) throw new Error("Missing assignment summaries");
   return payload;
@@ -29,6 +30,7 @@ export function useListingAssignments(tokens) {
   const tokenKey = JSON.stringify([...new Set(tokens.filter(Boolean))].sort());
   const [result, setResult] = useState(null);
   const [writes, setWrites] = useState({});
+  const [trackingIds, setTrackingIds] = useState({});
   const inFlight = useRef(new Set());
   const readVersion = useRef(0);
   const [revision, setRevision] = useState(0);
@@ -51,7 +53,7 @@ export function useListingAssignments(tokens) {
         if (!controller.signal.aborted && version === readVersion.current) setResult({ subject, rows, myListingsUrl });
       } catch (error) {
         if (controller.signal.aborted || version !== readVersion.current) return;
-        setResult({ subject, denied: error.status === 401 || error.status === 403, error: true });
+        setResult({ subject, denied: error.status === 401 || error.status === 403, error: true, requestId: error.requestId || "" });
       }
     }
     const timer = window.setTimeout(read, 0);
@@ -71,6 +73,7 @@ export function useListingAssignments(tokens) {
   async function assign(token) {
     if (!subject || inFlight.current.has(token)) return;
     inFlight.current.add(token);
+    setTrackingIds(previous => ({ ...previous, [token]: "" }));
     setWrites(previous => ({ ...previous, [token]: "pending" }));
     try {
       const payload = await postAssignment("assign", { token });
@@ -85,6 +88,7 @@ export function useListingAssignments(tokens) {
       setWrites(previous => ({ ...previous, [token]: undefined }));
       refresh();
     } catch (error) {
+      setTrackingIds(previous => ({ ...previous, [token]: error.requestId || "" }));
       if (error.status === 401 || error.status === 403) {
         ++readVersion.current;
         setResult({ subject, denied: true });
@@ -95,13 +99,13 @@ export function useListingAssignments(tokens) {
     }
   }
 
-  return { result: subject && result?.subject === subject ? result : null, writes, assign, refresh };
+  return { result: subject && result?.subject === subject ? result : null, writes, trackingIds, assign, refresh };
 }
 
 export function ListingAssignment({ token, assignments, removed = false }) {
-  const { result, writes, assign, refresh } = assignments;
+  const { result, writes, trackingIds = {}, assign, refresh } = assignments;
   if (!result || result.denied) return null;
-  if (result.error) return <button type="button" className="owj-assignment-retry" onClick={refresh}>دریافت دوبارهٔ وضعیت اختصاص</button>;
+  if (result.error) return <div className="owj-assignment" role="alert"><span>دریافت وضعیت اختصاص ممکن نشد.{result.requestId && <> شناسه پیگیری: <code dir="ltr">{result.requestId}</code></>}</span><button type="button" className="owj-assignment-retry" onClick={refresh}>تلاش دوباره</button></div>;
   const row = result.rows.get(token);
   if (!row) return null;
   const state = writes[token];
@@ -114,7 +118,7 @@ export function ListingAssignment({ token, assignments, removed = false }) {
       : !removed && state !== "removed" && <button type="button" className="owj-assignment__assign" disabled={state === "pending"} onClick={() => void assign(token)}>
         {state === "pending" ? "در حال اختصاص…" : "اختصاص به من"}
       </button>}
-    {state === "error" && <span role="alert">اختصاص انجام نشد. دوباره تلاش کنید.</span>}
+    {state === "error" && <span role="alert">تأیید اختصاص دریافت نشد؛ دوباره تلاش کنید.{trackingIds[token] && <> شناسه پیگیری: <code dir="ltr">{trackingIds[token]}</code></>}</span>}
     {state === "removed" && <span role="status">این فایل دیگر در دسترس نیست.</span>}
   </div>;
 }
