@@ -168,7 +168,7 @@ export class AnalyticsIdentityAdapter {
       expiresAt: new Date(session.expiresAt || session.sessionExpiresAt).toISOString() };
   }
 
-  async authenticate(request, { requiredScope = "analytics:read", forceFresh = false, requestId } = {}) {
+  async authenticate(request, { requiredScope = "analytics:read", requestId } = {}) {
     if (!this.enabled) return { ok: false, status: 503, error: "identity-provider-not-configured" };
     const raw = cookieValue(request.headers.cookie, SESSION_COOKIE);
     if (!raw) return { ok: false, status: 401, error: "session-required" };
@@ -183,9 +183,8 @@ export class AnalyticsIdentityAdapter {
       await this.repository.revokeSession(digest, now);
       return { ok: false, status: 401, error: "session-invalid" };
     }
-    const ageMs = now - new Date(session.authorizationCheckedAt);
-    const cacheMs = Math.min(60, session.authorizationCacheMaxAgeSeconds || 0) * 1_000;
-    if (forceFresh || ageMs > cacheMs) {
+    // Always check Web: a cached active decision must not outlive revocation.
+    {
       try {
         const verified = await this.client.status({ subject: session.subject,
           authorizationEstablishedAt: establishedAt.toISOString(), requestId });

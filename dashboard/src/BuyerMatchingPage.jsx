@@ -3,6 +3,7 @@ import DynamicSelect from "./DynamicSelect.jsx";
 import { categoryLabel } from "./listingLabels.js";
 import { useEffect, useMemo, useState } from "react";
 import { AppFooter, AppHeader, formatMoney, Icon, injectGlobalCSS } from "./shared.jsx";
+import { buyerRequirementFromHash, buyerSearchPayload } from "./buyerMatchLink.js";
 
 const amenityLabels = {
   elevator: "آسانسور", parking: "پارکینگ", storage: "انباری", balcony: "بالکن",
@@ -18,7 +19,6 @@ const initialRequirement = {
   requiredAmenities: [], optionalAmenities: [], urgency: "normal", financingStatus: "unknown",
 };
 
-const numberOrNull = (value) => value === "" ? null : Number(value);
 const formatNumber = (value) => value != null && Number.isFinite(Number(value))
   ? new Intl.NumberFormat("fa-IR").format(Number(value)) : "—";
 
@@ -107,14 +107,7 @@ export default function BuyerMatchingPage() {
       .then(setOptions).catch((caught) => setError(caught.message));
   }, []);
 
-  const payload = useMemo(() => ({
-    ...requirement,
-    minPrice: numberOrNull(requirement.minPrice), maxPrice: numberOrNull(requirement.maxPrice),
-    minDeposit: numberOrNull(requirement.minDeposit), maxDeposit: numberOrNull(requirement.maxDeposit),
-    minRent: numberOrNull(requirement.minRent), maxRent: numberOrNull(requirement.maxRent),
-    minArea: numberOrNull(requirement.minArea), maxArea: numberOrNull(requirement.maxArea),
-    minRooms: numberOrNull(requirement.minRooms), maxBuildingAge: numberOrNull(requirement.maxBuildingAge),
-  }), [requirement]);
+  const payload = useMemo(() => buyerSearchPayload(requirement), [requirement]);
 
   const change = (key) => (value) => setRequirement((current) => ({ ...current, [key]: value }));
   const toggleAmenity = (key, target) => setRequirement((current) => {
@@ -133,12 +126,12 @@ export default function BuyerMatchingPage() {
     setLocationInput("");
   };
 
-  const search = async ({ append = false } = {}) => {
+  const search = async ({ append = false, override = null } = {}) => {
     setLoading(true); setError(null);
     try {
       const response = await fetch("/buyer-matches/search", {
         method: "POST", headers: { accept: "application/json", "content-type": "application/json" },
-        body: JSON.stringify({ requirement: payload, page: { limit: 30, cursor: append ? cursor : null } }),
+        body: JSON.stringify({ requirement: override ? buyerSearchPayload(override) : payload, page: { limit: 30, cursor: append ? cursor : null } }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.message || body.error || `HTTP ${response.status}`);
@@ -147,6 +140,16 @@ export default function BuyerMatchingPage() {
       setCursor(body.nextCursor);
     } catch (caught) { setError(caught.message); } finally { setLoading(false); }
   };
+
+  useEffect(() => {
+    const linked = buyerRequirementFromHash(window.location.hash, initialRequirement);
+    if (!linked) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    setRequirement(linked);
+    void search({ override: linked });
+    // The link is consumed only on initial navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return <><AppHeader active="matching" /><main id="main-content" tabIndex={-1} className="buyer-page" dir="rtl">
     <header className="buyer-header">

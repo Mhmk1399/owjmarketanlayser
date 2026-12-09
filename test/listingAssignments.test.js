@@ -18,6 +18,11 @@ async function setup(t) {
     statusUrl: "http://web:3000/api/internal/v1/analytics/identity/status",
     serviceToken,
     fetchImpl: async (url, options) => {
+      if (String(url).endsWith("/analytics/identity/status")) {
+        return Response.json({ version: 1, subject, accountStatus: "active", scopes: ["analytics:read"],
+          sessionExpiresAt: new Date(Date.now() + 300_000).toISOString(), authorizationCheckedAt: new Date().toISOString(),
+          authorizationCacheMaxAgeSeconds: 60 });
+      }
       const body = JSON.parse(options.body);
       requests.push({ url, options, body });
       if (outage) throw new Error("connection failed");

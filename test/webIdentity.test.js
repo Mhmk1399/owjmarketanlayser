@@ -108,6 +108,24 @@ test("revalidation keeps the original session time so revoked sessions cannot be
   assert.ok((await adapter.repository.getSession(adapter.digest("test-session"))).revokedAt);
 });
 
+test("a recently cached session is denied as soon as Web disables the account", async () => {
+  const adapter = new AnalyticsIdentityAdapter({
+    enabled: true, dashboardOrigin: origin, allowedRedirectUris: [redirectUri],
+    sessionSecret: "another-session-secret-000000000000000", allowInsecureLocalCookie: true,
+    client: { configured: true, async status() {
+      throw Object.assign(new Error("disabled"), { status: 403, code: "ACCOUNT_DISABLED" });
+    } },
+  });
+  const started = new Date(Date.now() - 10_000);
+  await adapter.repository.createSession({ digest: adapter.digest("disabled-session"), subject: identity().subject,
+    scopes: ["analytics:read"], authorizationCheckedAt: new Date(), authorizationCacheMaxAgeSeconds: 60,
+    createdAt: started, expiresAt: new Date(Date.now() + 60_000), revokedAt: null });
+  const result = await adapter.authenticate({ headers: { cookie: "owj_analytics_session=disabled-session" } });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 403);
+  assert.ok((await adapter.repository.getSession(adapter.digest("disabled-session"))).revokedAt);
+});
+
 test("a transient Web outage denies access without permanently revoking the Analytics session", async () => {
   let available = false;
   const adapter = new AnalyticsIdentityAdapter({
