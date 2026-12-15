@@ -2,6 +2,13 @@ import mongoose from "mongoose";
 
 const { Schema } = mongoose;
 
+const divarPendingSchema = new Schema({
+  digest: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  listingToken: { type: String, required: true, match: /^[A-Za-z0-9_-]{1,200}$/ },
+  expiresAt: { type: Date, required: true },
+  claimed: { type: Boolean, required: true },
+}, { _id: false, strict: "throw" });
+
 const analyticsSessionSchema = new Schema({
   digest: { type: String, required: true, unique: true, match: /^[a-f0-9]{64}$/ },
   subject: { type: String, required: true, match: /^[a-f0-9]{24}$/ },
@@ -14,6 +21,8 @@ const analyticsSessionSchema = new Schema({
   authorizationCacheMaxAgeSeconds: { type: Number, required: true, min: 0, max: 60 },
   expiresAt: { type: Date, required: true },
   revokedAt: { type: Date, default: null },
+  divarPending: { type: divarPendingSchema, default: null },
+  divarConnectedUntil: { type: Date, default: null },
   createdAt: { type: Date, required: true, default: Date.now },
 }, { strict: "throw", versionKey: false, minimize: false });
 

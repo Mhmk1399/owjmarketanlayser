@@ -55,6 +55,14 @@ class MemoryIdentityRepository {
     Object.assign(current, value);
     return true;
   }
+  async updateDivarSession(digest, now, pending, changes) {
+    const current = this.sessions.get(digest);
+    if (!current || current.revokedAt || new Date(current.expiresAt) <= now) return null;
+    if (pending && (current.divarPending?.digest !== pending.digest || current.divarPending.claimed !== pending.claimed)) return null;
+    const previous = current.divarPending;
+    Object.assign(current, changes);
+    return { divarPending: previous };
+  }
   async revokeSession(digest, now) { const current = this.sessions.get(digest); if (current) current.revokedAt = now; }
 }
 
@@ -69,6 +77,15 @@ class MongoIdentityRepository {
   async updateSession(digest, value) {
     const result = await AnalyticsSession.updateOne({ digest, revokedAt: null }, { $set: value });
     return result.matchedCount === 1;
+  }
+  async updateDivarSession(digest, now, pending, changes) {
+    const filter = { digest, revokedAt: null, expiresAt: { $gt: now } };
+    if (pending) {
+      filter["divarPending.digest"] = pending.digest;
+      filter["divarPending.claimed"] = pending.claimed;
+    }
+    return AnalyticsSession.findOneAndUpdate(filter, { $set: changes }, { returnDocument: "before" })
+      .select({ _id: 0, divarPending: 1 }).lean();
   }
   async revokeSession(digest, now) { await AnalyticsSession.updateOne({ digest }, { $set: { revokedAt: now } }); }
 }
@@ -204,7 +221,8 @@ export class AnalyticsIdentityAdapter {
     const includesCatalog = requiredScope === "analytics:catalog" && session.scopes.includes("analytics:read");
     if (!includesCatalog && !session.scopes.includes(requiredScope)) return { ok: false, status: 403, error: "forbidden" };
     return { ok: true, principal: session.subject, scopes: session.scopes, session: this.publicSession(session),
-      authorizationEstablishedAt: establishedAt.toISOString() };
+      authorizationEstablishedAt: establishedAt.toISOString(), sessionDigest: digest,
+      divarConnectedUntil: session.divarConnectedUntil || null };
   }
 
   async current(request, response, { redirectUri, requestId }) {

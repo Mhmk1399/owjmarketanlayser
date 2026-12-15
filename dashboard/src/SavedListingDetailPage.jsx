@@ -15,6 +15,8 @@ import NeshanListingMap from "./NeshanListingMap.jsx";
 import ListingImageGallery from "./ListingImageGallery.jsx";
 import ListingDecisionSummary from "./ListingDecisionSummary.jsx";
 import ListingEvidence from "./ListingEvidence.jsx";
+import DivarConnection from "./DivarConnection.jsx";
+import { canonicalizeDivarUrl, getDivarToken } from "../../src/utils/divarUrl.js";
 import { describeListingEvidence } from "../../src/api/listingEvidence.js";
 import { scoreExplanation } from "./scoreExplanation.js";
 const advertiserLabels = {
@@ -1195,14 +1197,16 @@ export default function SavedListingDetailPage({ token }) {
               <Icon name="refresh" size={16} />
               {refetching ? "در حال دریافت…" : "دریافت دوباره جزئیات"}
             </button>}
-            <a href={listing.url} target="_blank" rel="noreferrer">
+            {getDivarToken(listing.url) !== token && listing.url && <a href={listing.url} target="_blank" rel="noreferrer">
               مشاهده آگهی <Icon name="external" size={16} />
-            </a>
+            </a>}
             <p className="saved-refetch-status" aria-live="polite">
               {persianText(refetchStatus)}
             </p>
           </aside>
         </header>
+        {getDivarToken(listing.url) === token && <DivarConnection key={`${session?.subject}:${token}`}
+          token={token} listingUrl={canonicalizeDivarUrl(listing.url)} />}
         <ListingAssignment token={token} assignments={assignments} removed={listing.lifecycle?.status === "removed"} />
         <ListingEvidence evidence={listing.listingEvidence} />
         {!scoreLoading && !scored && <p role="status">{scoreEvidence?.status === "insufficient-data" ? "داده کافی برای محاسبه امتیاز این فایل وجود ندارد." : scoreEvidence?.status === "not-scored" ? "هنوز برای این فایل امتیازی تولید نشده است." : "اطلاعات امتیاز فعلاً در دسترس نیست."}</p>}

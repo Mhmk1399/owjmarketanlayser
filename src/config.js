@@ -214,6 +214,12 @@ export const config = {
     stateLifetimeSeconds: integer(process.env.ANALYTICS_AUTH_STATE_LIFETIME_SECONDS, 120, 30, 300),
     timeoutMs: integer(process.env.ANALYTICS_WEB_IDENTITY_TIMEOUT_MS, 2_000, 250, 10_000),
   },
+  divar: {
+    enabled: bool(process.env.ANALYTICS_DIVAR_ENABLED, false),
+    clientId: process.env.ANALYTICS_DIVAR_CLIENT_ID || "",
+    clientSecret: process.env.ANALYTICS_DIVAR_CLIENT_SECRET || "",
+    apiKey: process.env.ANALYTICS_DIVAR_API_KEY || "",
+  },
   paths: {
     data: path.join(serviceRoot, "data"),
     logs: path.join(serviceRoot, "logs"),

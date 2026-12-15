@@ -25,7 +25,7 @@ This service currently:
 
 The approved crawl scope contains 168 unique official Divar places (171 municipal-district associations) from districts 3, 4, 6, 7, 8, 12, 13, 14, and 15. Duplicate source rows are deliberately collapsed by official place ID.
 
-It does not use the Telegram token bot, access tokens, contact buttons, or authenticated phone APIs.
+The crawler uses public listing data. The dashboard can optionally connect a user's Divar account through Kenar and link back to the original listing for contact options. See [Divar connection setup](docs/platform/DIVAR_CONNECTION.md).
 
 ## Offline scoring pipeline
 

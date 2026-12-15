@@ -18,6 +18,7 @@ export default defineConfig({
       "/listings": "http://127.0.0.1:4567",
       "/listing-facets": "http://127.0.0.1:4567",
       "/listing-assignments": "http://127.0.0.1:4567",
+      "/divar/v1": "http://127.0.0.1:4567",
       "/buyer-matches": "http://127.0.0.1:4567",
       "/scores": "http://127.0.0.1:4567",
       "/score-details": "http://127.0.0.1:4567",

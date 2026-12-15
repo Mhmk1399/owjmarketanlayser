@@ -13,6 +13,8 @@ import { normalizeListingPage } from "../storage/listingPagination.js";
 import { OpenAIVoiceService } from "../services/openaiVoice.js";
 import { authorizeAnalyticsRequestWithIdentity, PUBLIC_DASHBOARD_FILE } from "../security/authorization.js";
 import { createAnalyticsIdentityAdapter } from "../security/analyticsIdentityAdapter.js";
+import { createDivarConnection, DIVAR_CALLBACK_PATH, DIVAR_CONNECTION_PATH, DIVAR_LISTING_TOKEN } from "../security/divarConnection.js";
+import { getDivarToken } from "../utils/divarUrl.js";
 
 function sendJson(response, status, value, { maximumBytes = null } = {}) {
   const body = JSON.stringify(value, null, 2);
@@ -254,8 +256,9 @@ function dashboardRoute(pathname) {
     || /^\/listing\/[A-Za-z0-9_-]+$/.test(pathname);
 }
 
-export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null }) {
+export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null, divarOptions }) {
   const identity = identityAdapter || createAnalyticsIdentityAdapter(config);
+  const divar = createDivarConnection(config.divar, identity, divarOptions);
   const scenarioModel = store.scoringScenarioModel;
   let recommendationAnalysisCache = { key: null, value: new Map() };
   let activeBuyerSearches = 0;
@@ -344,6 +347,47 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
     });
 
     try {
+      if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
+        response.setHeader("Referrer-Policy", "no-referrer");
+        const callback = originalPath === DIVAR_CALLBACK_PATH;
+        if (!(callback ? ["GET"] : ["GET", "POST", "DELETE"]).includes(request.method)) {
+          return sendJson(response, 405, { error: "method-not-allowed" });
+        }
+        if (!divar) {
+          return callback || request.method !== "GET"
+            ? sendJson(response, 503, { error: "divar-not-configured" })
+            : sendJson(response, 200, { status: "unavailable" });
+        }
+        if (request.method !== "GET") identity.validateOrigin(request);
+        const session = await identity.authenticate(request, { requiredScope: "analytics:catalog", requestId });
+        if (!session.ok) return sendJson(response, session.status, { error: session.error });
+        if (callback) {
+          const outcome = await divar.complete(session, url.searchParams);
+          if (!outcome) return sendJson(response, 400, { error: "invalid-divar-state" });
+          response.writeHead(303, {
+            Location: `/listing/${outcome.listingToken}?divar=${outcome.result}`,
+            "Cache-Control": "no-store",
+          });
+          return response.end();
+        }
+        if (request.method === "GET") return sendJson(response, 200, divar.status(session));
+        if (request.method === "DELETE") {
+          return await divar.disconnect(session) ? sendJson(response, 200, { status: "disconnected" })
+            : sendJson(response, 401, { error: "session-expired" });
+        }
+        if (String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+          return sendJson(response, 415, { error: "json-required" });
+        }
+        const body = await readJsonBody(request, 1_024);
+        const token = body?.listingToken;
+        if (typeof token !== "string" || !DIVAR_LISTING_TOKEN.test(token)) return sendJson(response, 400, { error: "invalid-listing-token" });
+        const listing = typeof store.publicListing === "function"
+          ? await store.publicListing(token, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
+          : store.getListing(token);
+        if (!listing || getDivarToken(listing.url) !== token) return sendJson(response, 404, { error: "listing-not-found" });
+        const authorizeUrl = await divar.begin(session, token);
+        return authorizeUrl ? sendJson(response, 200, { authorizeUrl }) : sendJson(response, 401, { error: "session-expired" });
+      }
       if (request.method === "GET" && originalPath === "/auth/v1/analytics/session") {
         const redirectUri = url.searchParams.get("redirectUri") || config.identity?.allowedRedirectUris?.[0];
         return sendJson(response, 200, await identity.current(request, response, { redirectUri, requestId }));
@@ -1240,6 +1284,13 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         ],
       });
     } catch (error) {
+      if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
+        logger.warn("divar.connection.failed", "Divar connection request failed", { requestId });
+        if (error.code === "invalid-origin") return sendJson(response, 403, { error: "invalid-origin" });
+        if (error.status === 400) return sendJson(response, 400, { error: "invalid-json" });
+        if (error.status === 413) return sendJson(response, 413, { error: "request-too-large" });
+        return sendJson(response, 503, { error: "divar-temporarily-unavailable" });
+      }
       logger.error("http.failure", "JSON API request failed", {
         requestId,
         method: request.method,
