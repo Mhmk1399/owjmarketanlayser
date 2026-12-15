@@ -224,6 +224,7 @@ function operationalState() {
 
 test("operational state and crawl-run schemas validate the persisted crawler shape", async () => {
   const state = operationalState();
+  state.crawl.filtered = 2;
   await new ServiceState({ key: "crawler", ...state }).validate();
   await new CrawlRun({
     runId: state.crawl.runId, startedAt: state.crawl.startedAt, endedAt: state.crawl.endedAt,

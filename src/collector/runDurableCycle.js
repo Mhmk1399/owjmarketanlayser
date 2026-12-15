@@ -8,7 +8,7 @@ const stageFor = (candidate) => candidate?.work === "new-detail"
 export function completedAreaJob(job) {
   return job.discoveryComplete && job.status === "completed" &&
     searchCompleted(job.stopReason, job.candidates.length, job.limit) &&
-    job.candidates.every((item) => ["new-listing", "refreshed", "unchanged", "confirmed"].includes(item.outcome));
+    job.candidates.every((item) => ["new-listing", "refreshed", "unchanged", "confirmed", "filtered"].includes(item.outcome));
 }
 
 export function cycleProgress(jobs) {
@@ -28,6 +28,7 @@ export function cycleProgress(jobs) {
     processed: rows.filter((item) => item.outcome !== "pending").length,
     successful: rows.filter((item) => !["pending", "failed"].includes(item.outcome)).length,
     failed: rows.filter((item) => item.outcome === "failed").length,
+    filtered: rows.filter((item) => item.outcome === "filtered").length,
     newListings: rows.filter((item) => item.outcome === "new-listing").length,
     refreshedListings: rows.filter((item) => item.outcome === "refreshed").length,
     unchangedListings: rows.filter((item) => item.outcome === "unchanged").length,
@@ -114,7 +115,8 @@ export async function runDurableCycle({
           });
           if (!result.success) throw result.error || new Error("Detail extraction failed");
           operationComplete = true;
-          item.outcome = item.work === "new-detail" ? "new-listing" : result.changed ? "refreshed" : "unchanged";
+          if (result.filtered) item.outcome = "filtered";
+          else item.outcome = item.work === "new-detail" ? "new-listing" : result.changed ? "refreshed" : "unchanged";
           item.changed = Boolean(result.changed);
         }
         job.cursor += 1;

@@ -40,6 +40,7 @@ export const crawlSnapshotSchema = new Schema({
   areasTotal: { type: Number, default: 0, min: 0 }, areasCompleted: { type: Number, default: 0, min: 0 },
   discovered: { type: Number, default: 0, min: 0 }, queued: { type: Number, default: 0, min: 0 },
   processed: { type: Number, default: 0, min: 0 }, successful: { type: Number, default: 0, min: 0 },
+  filtered: { type: Number, default: 0, min: 0 },
   failed: { type: Number, default: 0, min: 0 }, recovered: { type: Number, default: 0, min: 0 },
   retries: { type: Number, default: 0, min: 0 }, skippedFresh: { type: Number, default: 0, min: 0 },
   newListings: { type: Number, default: 0, min: 0 }, refreshedListings: { type: Number, default: 0, min: 0 },

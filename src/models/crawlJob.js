@@ -33,7 +33,7 @@ cycleSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const candidateSchema = new Schema({
   token: { type: String, required: true, match: /^[A-Za-z0-9_-]+$/ },
   work: { type: String, enum: ["new-detail", "refresh", "confirm"], required: true },
-  outcome: { type: String, enum: ["pending", "new-listing", "refreshed", "unchanged", "confirmed", "failed"], default: "pending" },
+  outcome: { type: String, enum: ["pending", "new-listing", "refreshed", "unchanged", "confirmed", "filtered", "failed"], default: "pending" },
   attempts: { type: Number, default: 0, min: 0 },
   changed: { type: Boolean, default: false },
 }, strict);

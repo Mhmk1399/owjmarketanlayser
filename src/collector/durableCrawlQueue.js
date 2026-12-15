@@ -28,6 +28,7 @@ export function publicAreaJob(job) {
     processed: candidates.filter((item) => item.outcome !== "pending").length,
     successful: candidates.filter((item) => !["pending", "failed"].includes(item.outcome)).length,
     failed: candidates.filter((item) => item.outcome === "failed").length,
+    filtered: candidates.filter((item) => item.outcome === "filtered").length,
     newListings: candidates.filter((item) => item.outcome === "new-listing").length,
     refreshedListings: candidates.filter((item) => item.outcome === "refreshed").length,
     unchangedListings: candidates.filter((item) => item.outcome === "unchanged").length,

@@ -147,6 +147,7 @@ export function buildDashboardPayload({
       retries: crawl.retries ?? 0,
       skippedFresh: crawl.skippedFresh ?? 0,
       newListings: crawl.newListings ?? 0,
+      filtered: crawl.filtered ?? 0,
       refreshedListings: crawl.refreshedListings ?? 0,
       scoringReady: crawl.scoringReady ?? 0,
       historyOnly: crawl.historyOnly ?? 0,

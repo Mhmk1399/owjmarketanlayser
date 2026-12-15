@@ -43,6 +43,23 @@ function options(queue, overrides = {}) {
     confirm: async () => {}, wait: async () => {}, onProgress: async () => {}, ...overrides };
 }
 
+test("filtered results complete the check without inflating the catalog, including after resume", async () => {
+  const queue = new QueueFixture();
+  const settings = options(queue, {
+    search: async () => ({ listings: [{ token: "excluded" }], stopReason: "source-exhausted" }),
+    detail: async () => ({ success: true, filtered: true }),
+  });
+  for (const result of [await runDurableCycle(settings), await runDurableCycle(settings)]) {
+    assert.equal(result.progress.newListings, 0);
+    assert.equal(result.progress.filtered, 1);
+    assert.equal(result.progress.areasCompleted, 2);
+    assert.equal(result.progress.failed, 0);
+    assert.equal(result.progress.processed, 1);
+    assert.equal(publicAreaJob(result.jobs[0]).filtered, 1);
+    assert.equal(result.jobs[0].candidates[0].outcome, "filtered");
+  }
+});
+
 test("all neighborhood discovery precedes new details, which precede routine enrichment", async () => {
   const queue = new QueueFixture();
   const order = [];
