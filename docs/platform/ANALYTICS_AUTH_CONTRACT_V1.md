@@ -5,7 +5,7 @@
 
 ## Sprint 3 identity path
 
-When `ANALYTICS_WEB_IDENTITY_ENABLED=true`, the dashboard uses the exact flow in `ANALYTICS_SSO_CONTRACT_V1.md`. Session credentials are random, host-only HttpOnly cookies and only HMAC digests are stored. Web status supplies `analytics:read`, `analytics:operate`, or `analytics:admin`; sensitive mutations force a fresh check. The service-to-service `/internal/v1/*` credential remains independent. `ANALYTICS_LEGACY_HUMAN_TOKENS_ENABLED=false` disables temporary human bearer fallback without changing internal service authentication.
+When `ANALYTICS_WEB_IDENTITY_ENABLED=true`, the dashboard uses the exact flow in `ANALYTICS_SSO_CONTRACT_V1.md`. Session credentials are random, host-only HttpOnly cookies and only HMAC digests are stored. Web revalidates the session on authenticated requests. The standalone `analytics:catalog` scope allows the public listing pages and the caller’s own assignment state. Web handles assignment and release. The other scopes are `analytics:read`, `analytics:operate` and `analytics:admin`. The read scope includes the catalog. Deploy the Analytics scope reader before the Web issuer. The service-to-service `/internal/v1/*` credential remains independent. `ANALYTICS_LEGACY_HUMAN_TOKENS_ENABLED=false` disables temporary human bearer fallback without changing internal service authentication.
 
 ## Temporary compatibility implementation
 

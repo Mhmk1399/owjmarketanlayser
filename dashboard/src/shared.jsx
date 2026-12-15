@@ -589,12 +589,12 @@ export function AppNavigation({ active, className = "" }) {
 }
 
 export function AppHeader({ active }) {
-  const { session, logout } = useAnalyticsSession();
+  const { session, logout, catalogOnly } = useAnalyticsSession();
   return (
     <><a className="owj-skip-link" href="#main-content">رفتن به محتوای اصلی</a>
     <header className="owj-app-header">
       <div className="owj-app-header__inner">
-        <a className="owj-app-header__brand" href="/">
+        <a className="owj-app-header__brand" href={catalogOnly ? "/catalog" : "/"}>
           <span className="owj-app-header__logo">
             <Icon name="building" size={23} />
           </span>
@@ -604,7 +604,7 @@ export function AppHeader({ active }) {
           </span>
         </a>
 
-        <AppNavigation active={active} />
+        {!catalogOnly && <AppNavigation active={active} />}
         {session ? (
           <button type="button" className="owj-app-header__logout" onClick={() => void logout()}
             aria-label="خروج از سامانه تحلیل بازار">

@@ -1,3 +1,4 @@
+import { useAnalyticsSession } from "./AuthGate.jsx";
 import { useListingAssignments } from "./ListingAssignment.jsx";
 import ListingCard from "./CatalogListingCard.jsx";
 import DynamicSelect from "./DynamicSelect.jsx";
@@ -807,6 +808,7 @@ function VoiceFilterPanel({ onApply, resultCount }) {
   </div>;
 }
 export default function ListingsPage() {
+  const { catalogOnly } = useAnalyticsSession();
   injectGlobalCSS();
   const initial = new URLSearchParams(window.location.search);
   const [listings, setListings] = useState([]);
@@ -822,7 +824,7 @@ export default function ListingsPage() {
   const [advertiserType, setAdvertiserType] = useState(
     initial.get("advertiserType") || "all",
   );
-  const [scenario, setScenario] = useState(initial.get("scenario") || "all");
+  const [scenario, setScenario] = useState(catalogOnly ? "all" : initial.get("scenario") || "all");
   const [scenarios, setScenarios] = useState([]);
   const [scenarioListFailed, setScenarioListFailed] = useState(false);
   const [scenarioListAttempt, setScenarioListAttempt] = useState(0);
@@ -990,6 +992,7 @@ export default function ListingsPage() {
     }, 300_000);
   }, []);
   useEffect(() => {
+    if (catalogOnly) return;
     const controller = new AbortController();
     fetch("/scoring-scenarios", { signal: controller.signal, headers: { accept: "application/json" } })
       .then(async (response) => {
@@ -1002,7 +1005,7 @@ export default function ListingsPage() {
         if (!controller.signal.aborted) setScenarioListFailed(true);
       });
     return () => controller.abort();
-  }, [scenarioListAttempt]);
+  }, [catalogOnly, scenarioListAttempt]);
   const filtered = listings;
   const assignments = useListingAssignments(filtered.map(item => item.token));
   const pageCount = Math.ceil(total / LISTINGS_PAGE_SIZE);
@@ -1202,7 +1205,7 @@ export default function ListingsPage() {
             />
           </label>
           <div id="catalog-filter-options" className="listing-filters__options" data-expanded={mobileFiltersOpen}>
-          <VoiceFilterPanel onApply={applyVoiceFilters} resultCount={total} />
+          {!catalogOnly && <VoiceFilterPanel onApply={applyVoiceFilters} resultCount={total} />}
           <SelectFilter
             id="district-filter"
             label="محله‌ها"
@@ -1229,6 +1232,7 @@ export default function ListingsPage() {
             onChange={setLifecycle}
             options={lifecycleOptions}
           />
+          {!catalogOnly && <>
           <SelectFilter
             id="scenario-filter"
             label="سناریوی مرتب‌سازی"
@@ -1251,6 +1255,7 @@ export default function ListingsPage() {
               }}>تلاش دوباره</button>
             </div>
           )}
+          </>}
           {districts.length > 0 && <div className="listing-filter-chips" aria-label="محله‌های انتخاب‌شده">
             {districts.map((value) => <button type="button" key={value} onClick={() => setDistricts((current) => current.filter((item) => item !== value))}>{value}<span aria-hidden="true">×</span></button>)}
           </div>}

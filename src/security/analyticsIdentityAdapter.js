@@ -201,13 +201,14 @@ export class AnalyticsIdentityAdapter {
         return { ok: false, status: [401, 403].includes(error.status) ? error.status : 503, error: error.code || "identity-provider-unavailable" };
       }
     }
-    if (!session.scopes.includes(requiredScope)) return { ok: false, status: 403, error: "forbidden" };
+    const includesCatalog = requiredScope === "analytics:catalog" && session.scopes.includes("analytics:read");
+    if (!includesCatalog && !session.scopes.includes(requiredScope)) return { ok: false, status: 403, error: "forbidden" };
     return { ok: true, principal: session.subject, scopes: session.scopes, session: this.publicSession(session),
       authorizationEstablishedAt: establishedAt.toISOString() };
   }
 
   async current(request, response, { redirectUri, requestId }) {
-    const authenticated = await this.authenticate(request, { requiredScope: "analytics:read", requestId });
+    const authenticated = await this.authenticate(request, { requiredScope: "analytics:catalog", requestId });
     if (authenticated.ok) return authenticated.session;
     if (authenticated.status === 403) {
       throw identityError("analytics-access-denied", "The current Web account is not authorized for Analytics", 403);

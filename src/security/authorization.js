@@ -59,7 +59,7 @@ function matches(entries, method, pathname) {
 export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {}) {
   if (pathname.startsWith("/internal/v1/")) return { audience: "service", role: "web-market-read" };
   if (method === "POST" && (pathname === "/listing-assignments/summary" || pathname === "/listing-assignments/assign")) {
-    return { audience: "web-staff", role: "consultant", requiredScope: "analytics:read" };
+    return { audience: "web-staff", role: "consultant", requiredScope: "analytics:catalog" };
   }
   if (matches(ADMIN_MUTATIONS, method, pathname)) return { audience: "human", role: "administrator", requiredScope: "analytics:admin", forceFresh: true };
   if (matches(OPERATOR_MUTATIONS, method, pathname)) return { audience: "human", role: "administrator", requiredScope: "analytics:operate", forceFresh: true };

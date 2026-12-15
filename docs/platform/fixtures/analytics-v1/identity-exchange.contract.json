@@ -28,7 +28,7 @@
       "version": { "const": 1 },
       "subject": { "type": "string", "pattern": "^[a-f0-9]{24}$" },
       "accountStatus": { "const": "active" },
-      "scopes": { "type": "array", "minItems": 1, "uniqueItems": true, "contains": { "const": "analytics:read" }, "items": { "enum": ["analytics:read", "analytics:operate", "analytics:admin"] } },
+      "scopes": { "type": "array", "minItems": 1, "uniqueItems": true, "oneOf": [{ "const": ["analytics:catalog"] }, { "contains": { "const": "analytics:read" }, "items": { "enum": ["analytics:read", "analytics:operate", "analytics:admin"] } }] },
       "sessionExpiresAt": { "type": "string", "format": "date-time" },
       "authorizationCheckedAt": { "type": "string", "format": "date-time" },
       "authorizationCacheMaxAgeSeconds": { "type": "integer", "minimum": 0, "maximum": 60 }

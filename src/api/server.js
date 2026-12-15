@@ -399,6 +399,10 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           subject: authorization.principal, authorizationEstablishedAt: authorization.authorizationEstablishedAt,
           requestId, action, ...(action === "summary" ? { tokens: [...new Set(rawTokens)] } : { token: rawTokens[0] }),
         });
+        // Never forward the staff roster to a personal catalog session.
+        if (authorization.scopes.includes("analytics:catalog")) {
+          result.listings = result.listings.map(({ token, assignedToMe }) => ({ token, assignedToMe, assignees: [] }));
+        }
         const myListingsUrl = new URL("/admin#Myproperties", identity.webAuthorizeUrl).href;
         return sendJson(response, 200, { ...result, myListingsUrl });
       }

@@ -103,6 +103,7 @@ export function useListingAssignments(tokens) {
 }
 
 export function ListingAssignment({ token, assignments, removed = false }) {
+  const { catalogOnly } = useAnalyticsSession();
   const { result, writes, trackingIds = {}, assign, refresh } = assignments;
   if (!result || result.denied) return null;
   if (result.error) return <div className="owj-assignment" role="alert"><span>دریافت وضعیت اختصاص ممکن نشد.{result.requestId && <> شناسه پیگیری: <code dir="ltr">{result.requestId}</code></>}</span><button type="button" className="owj-assignment-retry" onClick={refresh}>تلاش دوباره</button></div>;
@@ -110,13 +111,13 @@ export function ListingAssignment({ token, assignments, removed = false }) {
   if (!row) return null;
   const state = writes[token];
   return <div className="owj-assignment" dir="rtl">
-    <p className="owj-assignment__people"><b>اختصاص‌یافته به</b>{" "}
+    {!catalogOnly && <p className="owj-assignment__people"><b>اختصاص‌یافته به</b>{" "}
       {row.assignees.length ? row.assignees.map(person => person.isMe ? `${person.name} (شما)` : person.name).join("، ") : "هنوز کسی این فایل را نگرفته است."}
-    </p>
+    </p>}
     {row.assignedToMe
-      ? result.myListingsUrl ? <a className="owj-assignment__link" href={result.myListingsUrl}>مشاهده در آگهی‌های من</a> : <span>در آگهی‌های من</span>
+      ? result.myListingsUrl ? <a className="owj-assignment__link" href={result.myListingsUrl}>مشاهده در زونکن شخصی</a> : <span>در زونکن شخصی</span>
       : !removed && state !== "removed" && <button type="button" className="owj-assignment__assign" disabled={state === "pending"} onClick={() => void assign(token)}>
-        {state === "pending" ? "در حال اختصاص…" : "اختصاص به من"}
+        {state === "pending" ? "در حال اختصاص…" : catalogOnly ? "افزودن به زونکن من" : "اختصاص به من"}
       </button>}
     {state === "error" && <span role="alert">تأیید اختصاص دریافت نشد؛ دوباره تلاش کنید.{trackingIds[token] && <> شناسه پیگیری: <code dir="ltr">{trackingIds[token]}</code></>}</span>}
     {state === "removed" && <span role="status">این فایل دیگر در دسترس نیست.</span>}

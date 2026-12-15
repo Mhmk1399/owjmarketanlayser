@@ -1,6 +1,6 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import AuthGate from "./AuthGate.jsx";
+import AuthGate, { useAnalyticsSession } from "./AuthGate.jsx";
 import "./typography.css";
 import "./styles.css";
 import "./mobileLayout.css";
@@ -17,7 +17,11 @@ const BuyerMatchingPage = lazy(() => import("./BuyerMatchingPage.jsx"));
 
 function AppRouter() {
   useMarketViewport();
+  const { catalogOnly } = useAnalyticsSession();
   const path = window.location.pathname.replace(/\/$/, "") || "/";
+  if (catalogOnly && path !== "/catalog" && !/^\/listing\/[A-Za-z0-9_-]+$/.test(path)) {
+    return <ListingsPage />;
+  }
   if (path === "/score-analytics") return <ScoringAnalyticsPage />;
   if (path === "/score-workshop") return <ScoringWorkshopPage />;
   if (path === "/catalog") return <ListingsPage />;

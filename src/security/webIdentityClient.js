@@ -1,4 +1,4 @@
-const ALLOWED_SCOPES = new Set(["analytics:read", "analytics:operate", "analytics:admin"]);
+const ALLOWED_SCOPES = new Set(["analytics:catalog", "analytics:read", "analytics:operate", "analytics:admin"]);
 
 function contractError(code, message, status = 502) {
   return Object.assign(new Error(message), { code, status });
@@ -12,7 +12,8 @@ function assertIdentityResponse(value) {
     || value.scopes.some((scope) => !ALLOWED_SCOPES.has(scope))) {
     throw contractError("analytics-access-denied", "Web did not authorize Analytics access", 403);
   }
-  if (!value.scopes.includes("analytics:read")) {
+  const catalogOnly = value.scopes.length === 1 && value.scopes[0] === "analytics:catalog";
+  if (!catalogOnly && (!value.scopes.includes("analytics:read") || value.scopes.includes("analytics:catalog"))) {
     throw contractError("analytics-access-denied", "Web did not grant Analytics read access", 403);
   }
   const expiresAt = new Date(value.sessionExpiresAt);

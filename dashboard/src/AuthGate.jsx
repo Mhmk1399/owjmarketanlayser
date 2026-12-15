@@ -115,6 +115,7 @@ export default function AuthGate({ children }) {
 
   const value = useMemo(() => ({
     session: state.session || null,
+    catalogOnly: state.session?.scopes?.includes("analytics:catalog") === true,
     async logout() {
       await fetch("/auth/v1/analytics/logout", { method: "POST", credentials: "same-origin",
         headers: { "content-type": "application/json" }, body: "{}" });
@@ -136,7 +137,7 @@ export default function AuthGate({ children }) {
   if (state.kind === "expired") return <StatePage title="نشست منقضی شده است" message="برای ادامه، ورود خود را دوباره از سامانه وب تأیید کنید." action={<a href="/">ورود دوباره</a>} />;
   if (state.kind === "unavailable") return <StatePage title="سرویس هویت موقتاً در دسترس نیست" message={state.message || "چند لحظه دیگر دوباره تلاش کنید."} action={<button type="button" onClick={() => window.location.reload()}>تلاش دوباره</button>} />;
 
-  const readOnlyWorkshop = window.location.pathname === "/score-workshop"
+  const readOnlyWorkshop = !value.catalogOnly && window.location.pathname === "/score-workshop"
     && !state.session.scopes.some((scope) => scope === "analytics:operate" || scope === "analytics:admin");
   if (readOnlyWorkshop) return <StatePage title="دسترسی عملیاتی لازم است" message="کارگاه امتیازدهی شامل عملیات مدیریتی است و برای حساب فقط‌خواندنی نمایش داده نمی‌شود." />;
 

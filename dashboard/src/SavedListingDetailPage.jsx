@@ -1,3 +1,4 @@
+import { useAnalyticsSession } from "./AuthGate.jsx";
 import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -970,6 +971,8 @@ function ListingDescription({ description }) {
   );
 }
 export default function SavedListingDetailPage({ token }) {
+  const { catalogOnly, session } = useAnalyticsSession();
+  const canOperate = session?.scopes?.some(scope => ["analytics:operate", "analytics:admin"].includes(scope));
   injectGlobalCSS();
   const [listing, setListing] = useState(null);
   const [error, setError] = useState(null);
@@ -1011,7 +1014,7 @@ export default function SavedListingDetailPage({ token }) {
       fetch(`/score-details/${encodeURIComponent(token)}`, {
         signal: controller.signal,
       }).then((response) => (response.ok ? response.json() : null)),
-      fetch(`/listings/${encodeURIComponent(token)}/scenario-scores`, {
+      catalogOnly ? { scores: [] } : fetch(`/listings/${encodeURIComponent(token)}/scenario-scores`, {
         signal: controller.signal,
       }).then((response) => (response.ok ? response.json() : { scores: [] })),
     ])
@@ -1026,7 +1029,7 @@ export default function SavedListingDetailPage({ token }) {
         if (!controller.signal.aborted) setScoreLoading(false);
       });
     return () => controller.abort();
-  }, [token]);
+  }, [token, catalogOnly]);
   const refetch = async () => {
     setRefetching(true);
     setRefetchStatus("");
@@ -1188,10 +1191,10 @@ export default function SavedListingDetailPage({ token }) {
             <span>قیمت کل</span>
             <strong>{formatMoney(pricing.price)}</strong>
             <small>هر متر {formatMoney(pricing.pricePerMeter)}</small>
-            <button type="button" onClick={refetch} disabled={refetching}>
+            {canOperate && <button type="button" onClick={refetch} disabled={refetching}>
               <Icon name="refresh" size={16} />
               {refetching ? "در حال دریافت…" : "دریافت دوباره جزئیات"}
-            </button>
+            </button>}
             <a href={listing.url} target="_blank" rel="noreferrer">
               مشاهده آگهی <Icon name="external" size={16} />
             </a>
@@ -1368,14 +1371,14 @@ export default function SavedListingDetailPage({ token }) {
                 <h2>موقعیت و حمل‌ونقل عمومی</h2>
                 <p>مختصات عمومی آگهی ممکن است تقریبی باشد.</p>
               </div>
-              <button
+              {canOperate && <button
                 className="nearby-refresh"
                 type="button"
                 onClick={refreshPlaces}
                 disabled={placesLoading}
               >
                 {placesLoading ? "در حال جستجو…" : "به‌روزرسانی مکان‌های اطراف"}
-              </button>
+              </button>}
             </div>
             <NeshanListingMap
               coordinates={listing.coordinates}

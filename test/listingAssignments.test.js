@@ -10,7 +10,7 @@ const subject = "507f1f77bcf86cd799439011";
 const originalTime = new Date(Date.now() - 60_000);
 const serviceToken = "synthetic-service-token";
 
-async function setup(t) {
+async function setup(t, scopes = ["analytics:read"]) {
   const requests = [];
   let outage = false;
   const client = new WebIdentityClient({
@@ -19,7 +19,7 @@ async function setup(t) {
     serviceToken,
     fetchImpl: async (url, options) => {
       if (String(url).endsWith("/analytics/identity/status")) {
-        return Response.json({ version: 1, subject, accountStatus: "active", scopes: ["analytics:read"],
+        return Response.json({ version: 1, subject, accountStatus: "active", scopes,
           sessionExpiresAt: new Date(Date.now() + 300_000).toISOString(), authorizationCheckedAt: new Date().toISOString(),
           authorizationCacheMaxAgeSeconds: 60 });
       }
@@ -57,7 +57,10 @@ async function setup(t) {
       body: JSON.stringify(body),
     },
   );
-  return { requests, request, setOutage: value => { outage = value; } };
+  const get = path => fetch(`http://127.0.0.1:${server.address().port}` + path, {
+    headers: { cookie: "owj_analytics_session=employee-session" },
+  });
+  return { requests, request, get, setOutage: value => { outage = value; } };
 }
 
 test("bridges self-assignments with the session identity and exposes only staff names and a panel link", async (t) => {
@@ -113,4 +116,16 @@ test("rosters and assignments require an individual same-origin Web session and 
   assert.equal(requests.length, 0);
   assert.equal((await request("assign", { token: "forbidden" })).status, 403);
   assert.equal((await request("assign", { token: "missing" })).status, 404);
+});
+
+test("catalog-only sessions can assign and check their own files without staff names or analytics access", async t => {
+  const { get, request } = await setup(t, ["analytics:catalog"]);
+  for (const [action, input] of [["summary", { tokens: ["file"] }], ["assign", { token: "file" }]]) {
+    const response = await request(action, input);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).listings, [{ token: "file", assignedToMe: true, assignees: [] }]);
+  }
+  assert.equal((await get("/dashboard")).status, 403);
+  assert.equal((await get("/scoring-scenarios")).status, 403);
+  assert.equal((await get("/crawl")).status, 403);
 });
