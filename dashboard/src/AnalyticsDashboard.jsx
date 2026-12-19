@@ -2509,7 +2509,7 @@ export default function AnalyticsDashboard({
                 letterSpacing: -0.5,
               }}
             >
-              املاک اوج
+              اوج ملک
             </strong>
             <small
               className="owj-brand-subtitle"
@@ -2962,7 +2962,7 @@ export default function AnalyticsDashboard({
         }}
       >
         <span>
-          <strong style={{ color: T.textSec }}>املاک اوج</strong> · تحلیل بازار
+          <strong style={{ color: T.textSec }}>اوج ملک</strong> · تحلیل بازار
           مسکن · فقط داده‌های عمومی
         </span>
         <span>

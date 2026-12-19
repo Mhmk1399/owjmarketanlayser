@@ -1,4 +1,4 @@
-import{a as e,r as t}from"./index-BJfSK5ks.js";import{a as n,c as r,l as i,n as a,p as o,s}from"./shared-Bg15d7Fh.js";import{n as c,t as l}from"./ListingAssignment-FlluLt-A.js";var u=e(),d=t(),f={0:`کشور`,1:`استان`,2:`شهر`,4:`محله / منطقه`};function p(e){return String(e??``).replace(/[0-9]/g,e=>`۰۱۲۳۴۵۶۷۸۹`[Number(e)])}var m=`
+import{i as e,o as t}from"./index-ufKjKxwu.js";import{a as n,c as r,l as i,n as a,p as o,s}from"./shared-BDZbk6LB.js";import{n as c,t as l}from"./ListingAssignment-BuNPCi1_.js";var u=t(),d=e(),f={0:`کشور`,1:`استان`,2:`شهر`,4:`محله / منطقه`};function p(e){return String(e??``).replace(/[0-9]/g,e=>`۰۱۲۳۴۵۶۷۸۹`[Number(e)])}var m=`
   .owj-location-page {
     min-height: 100svh;
     width: 100%;

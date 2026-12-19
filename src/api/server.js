@@ -347,6 +347,23 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
     });
 
     try {
+      if (originalPath === "/analytics-push") {
+        if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
+        if (!identity.enabled || !identity.client?.pushDevice) return sendJson(response, 503, { error: "identity-required" });
+        identity.validateOrigin(request);
+        const session = await identity.authenticate(request, { requiredScope: "analytics:catalog", requestId });
+        if (!session.ok) return sendJson(response, session.status, { error: session.error });
+        const data = await readJsonBody(request, 4096);
+        if (data?.accountId !== session.principal || !["settings", "subscribe", "unsubscribe", "test"].includes(data.action)) {
+          return sendJson(response, 400, { error: "invalid-push-request" });
+        }
+        response.setHeader("Cache-Control", "private, no-store");
+        const result = await identity.client.pushDevice({
+          subject: session.principal, authorizationEstablishedAt: session.authorizationEstablishedAt,
+          requestId, action: data.action, endpoint: data.endpoint, keys: data.keys,
+        });
+        return sendJson(response, 200, result);
+      }
       if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
         response.setHeader("Referrer-Policy", "no-referrer");
         const callback = originalPath === DIVAR_CALLBACK_PATH;
@@ -1284,6 +1301,11 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         ],
       });
     } catch (error) {
+      if (originalPath === "/analytics-push") {
+        const status = [400, 401, 403, 404, 409, 413, 429].includes(error.status) ? error.status : 503;
+        logger.warn("analytics.push.failed", "Market notification request failed", { requestId, status });
+        return sendJson(response, status, { error: "push-failed", requestId });
+      }
       if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
         logger.warn("divar.connection.failed", "Divar connection request failed", { requestId });
         if (error.code === "invalid-origin") return sendJson(response, 403, { error: "invalid-origin" });

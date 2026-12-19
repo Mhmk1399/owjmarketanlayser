@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { disconnectPush, useDevicePush } from "./useDevicePush.js";
+import { MarketPushBanner } from "./MarketPush.jsx";
 
 const SessionContext = createContext({ session: null, logout: async () => {} });
 
@@ -22,7 +24,7 @@ function StatePage({ title, message, action = null, busy = false }) {
   return (
     <main className="analytics-auth-state" aria-busy={busy || undefined}>
       <section className="analytics-auth-card" role={busy ? "status" : "alert"} aria-live="polite">
-        <span className="analytics-auth-mark" aria-hidden="true">اوج</span>
+        <span className="analytics-auth-mark" aria-hidden="true">اوج ملک</span>
         <h1>{title}</h1>
         <p>{message}</p>
         {action}
@@ -68,6 +70,9 @@ export default function AuthGate({ children }) {
             throw Object.assign(new Error("پاسخ ورود با درخواست این مرورگر مطابقت ندارد."), { code: "invalid-authentication-state" });
           }
           sessionStorage.removeItem("owj.analytics.auth");
+          if (/^\/listing\/[a-z\d_-]{1,200}$/i.test(pending.marketTarget || "")) {
+            history.replaceState({}, "", pending.marketTarget);
+          }
           const response = await fetch("/auth/v1/analytics/session", {
             method: "POST", credentials: "same-origin",
             headers: { accept: "application/json", "content-type": "application/json" },
@@ -93,7 +98,9 @@ export default function AuthGate({ children }) {
         if (started.current) return;
         started.current = true;
         const verifier = randomVerifier();
-        sessionStorage.setItem("owj.analytics.auth", JSON.stringify({ state: body.state, verifier, redirectUri: body.redirectUri }));
+        sessionStorage.setItem("owj.analytics.auth", JSON.stringify({
+          state: body.state, verifier, redirectUri: body.redirectUri, marketTarget: window.location.pathname,
+        }));
         const codeChallenge = await challenge(verifier);
         if (cancelled) return;
         if (!cancelled) setState({ kind: body.reason === "session-expired" ? "expired-redirecting" : "redirecting" });
@@ -113,10 +120,12 @@ export default function AuthGate({ children }) {
     return () => { cancelled = true; };
   }, []);
 
+  const push = useDevicePush(state.session?.subject);
   const value = useMemo(() => ({
     session: state.session || null,
     catalogOnly: state.session?.scopes?.includes("analytics:catalog") === true,
     async logout() {
+      await Promise.race([disconnectPush(), new Promise(resolve => setTimeout(resolve, 1200))]);
       await fetch("/auth/v1/analytics/logout", { method: "POST", credentials: "same-origin",
         headers: { "content-type": "application/json" }, body: "{}" });
       sessionStorage.removeItem("owj.analytics.auth");
@@ -130,8 +139,8 @@ export default function AuthGate({ children }) {
     return () => { delete document.body.dataset.analyticsCanOperate; };
   }, [state.session]);
 
-  if (state.kind === "loading") return <StatePage busy title="در حال بررسی دسترسی" message="مجوز فعلی شما با سامانه وب اوج بررسی می‌شود." />;
-  if (state.kind === "redirecting") return <StatePage busy title="انتقال به ورود اوج" message="برای تأیید هویت و مجوز تحلیل بازار به سامانه وب منتقل می‌شوید." />;
+  if (state.kind === "loading") return <StatePage busy title="در حال بررسی دسترسی" message="مجوز فعلی شما با سامانه وب اوج ملک بررسی می‌شود." />;
+  if (state.kind === "redirecting") return <StatePage busy title="انتقال به ورود اوج ملک" message="برای تأیید هویت و مجوز تحلیل بازار به سامانه وب منتقل می‌شوید." />;
   if (state.kind === "expired-redirecting") return <StatePage busy title="نشست منقضی شده است" message="برای ادامه، مجوز شما دوباره از سامانه وب تأیید می‌شود." />;
   if (state.kind === "unauthorized") return <StatePage title="دسترسی مجاز نیست" message={state.message || "حساب فعلی مجوز استفاده از تحلیل بازار را ندارد."} />;
   if (state.kind === "expired") return <StatePage title="نشست منقضی شده است" message="برای ادامه، ورود خود را دوباره از سامانه وب تأیید کنید." action={<a href="/">ورود دوباره</a>} />;
@@ -141,6 +150,9 @@ export default function AuthGate({ children }) {
     && !state.session.scopes.some((scope) => scope === "analytics:operate" || scope === "analytics:admin");
   if (readOnlyWorkshop) return <StatePage title="دسترسی عملیاتی لازم است" message="کارگاه امتیازدهی شامل عملیات مدیریتی است و برای حساب فقط‌خواندنی نمایش داده نمی‌شود." />;
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return <SessionContext.Provider value={{ ...value, push }}>
+    <MarketPushBanner key={state.session.subject} accountId={state.session.subject} />
+    {children}
+  </SessionContext.Provider>;
 }
 

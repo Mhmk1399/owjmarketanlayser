@@ -38,12 +38,12 @@ test("privileged requests fail closed for missing, wrong, and under-scoped crede
   assert.equal(authorizeAnalyticsRequest(request("GET"), "/listings", {}).ok, true);
 });
 
-test("only the install manifest, favicon and versioned PNG files extend the public asset routes", () => {
-  for (const path of ["/market.webmanifest", "/favicon.ico", "/assets/owj-market-v1/icon-192.png"]) {
+test("only the install manifest, push worker, favicon and versioned PNG files extend the public asset routes", () => {
+  for (const path of ["/market.webmanifest", "/market-sw.js", "/favicon.ico", "/assets/owj-market-v1/icon-192.png"]) {
     for (const method of ["GET", "HEAD"]) assert.equal(classifyAnalyticsRequest(method, path).audience, "public");
     assert.equal(authorizeAnalyticsRequest(request("POST"), path, TOKENS).ok, false);
   }
-  for (const path of ["/future.webmanifest", "/other.ico", "/assets/private/icon.png",
+  for (const path of ["/future.webmanifest", "/other-sw.js", "/other.ico", "/assets/private/icon.png",
     "/assets/owj-market-v1/notes.json", "/assets/owj-market-v1/more/icon.png", "/internal/v1/listings"]) {
     assert.equal(authorizeAnalyticsRequest(request("GET"), path, TOKENS).ok, false);
   }
@@ -58,10 +58,18 @@ test("install metadata and versioned icons are served with correct MIME and cach
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const manifest = await fetch(origin + "/market.webmanifest");
+  const worker = await fetch(origin + "/market-sw.js");
+  assert.equal(worker.status, 200);
+  assert.match(worker.headers.get("content-type"), /javascript/);
+  assert.equal(worker.headers.get("cache-control"), "no-cache");
+  assert.match(await worker.text(), /addEventListener\("push"/);
   assert.equal(manifest.status, 200);
   assert.match(manifest.headers.get("content-type"), /^application\/manifest\+json\b/);
   assert.equal(manifest.headers.get("cache-control"), "no-cache");
-  const { icons } = await manifest.json();
+  const { icons, name, short_name: shortName, start_url: startUrl } = await manifest.json();
+  assert.equal(name, "رصدخانه بازار اوج ملک");
+  assert.equal(shortName, "بازار اوج ملک");
+  assert.equal(startUrl, "/catalog");
   assert.ok(icons.some((icon) => icon.sizes === "192x192"));
   assert.ok(icons.some((icon) => icon.sizes === "512x512"));
   for (const { src } of icons) {

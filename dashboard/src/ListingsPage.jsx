@@ -1,4 +1,5 @@
 import { useAnalyticsSession } from "./AuthGate.jsx";
+import { MarketPushControl } from "./MarketPush.jsx";
 import { useListingAssignments } from "./ListingAssignment.jsx";
 import ListingCard from "./CatalogListingCard.jsx";
 import DynamicSelect from "./DynamicSelect.jsx";
@@ -808,7 +809,7 @@ function VoiceFilterPanel({ onApply, resultCount }) {
   </div>;
 }
 export default function ListingsPage() {
-  const { catalogOnly } = useAnalyticsSession();
+  const { catalogOnly, push } = useAnalyticsSession();
   injectGlobalCSS();
   const initial = new URLSearchParams(window.location.search);
   const [listings, setListings] = useState([]);
@@ -1163,6 +1164,7 @@ export default function ListingsPage() {
             <span>آگهی منطبق</span>
           </div>
         </header>
+        <MarketPushControl push={push} />
         <section className="listing-filters" aria-label="فیلتر آگهی‌ها">
           <div className="listing-filters__toolbar">
             <h2>فیلتر آگهی‌ها</h2>

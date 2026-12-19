@@ -35,7 +35,7 @@ const ANALYST_OPERATIONS = [
   ["GET", /^\/listing\/[A-Za-z0-9_-]+$/],
 ];
 
-export const PUBLIC_DASHBOARD_FILE = /^\/(?:market\.webmanifest|favicon\.ico|assets\/(?:[A-Za-z0-9_.-]+|owj-market-v1\/[A-Za-z0-9_-]+\.png))$/;
+export const PUBLIC_DASHBOARD_FILE = /^\/(?:market-sw\.js|market\.webmanifest|favicon\.ico|assets\/(?:[A-Za-z0-9_.-]+|owj-market-v1\/[A-Za-z0-9_-]+\.png))$/;
 
 const PUBLIC_OPERATIONS = [
   ["GET", /^\/health$/],
