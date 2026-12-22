@@ -27,11 +27,12 @@ try {
     const now = new Date().toISOString();
     const listing = { token: "sample", url: "https://divar.ir/v/sample", title: "فایل نمونه", neighborhood: "ونک", lifecycle: { status: "active", detailFetchedAt: now }, property: { area: 80, rooms: 2 }, pricing: { price: 100 }, amenities: {}, images: [], quality: { outcome: "scoring-ready" }, listingEvidence: { availability: "needs-review", lastDetailCheckAt: now, lastObservedChangeAt: null, lastSeenAt: now, run: { completeness: "partial", failedDetails: 1 }, score: { status: "stale", recommendation: 78, confidence: 55, generatedAt: now } } };
     let divarStatus = width === 320 ? "unavailable" : "disconnected";
-    await page.route("**/*", (route) => {
+    await page.context().route("**/*", (route) => {
       const url = new URL(route.request().url());
       const reply = (value) => route.fulfill({ json: value });
       if (url.origin === "https://oauth.divar.ir" && url.pathname === "/oauth2/auth") {
-        return route.fulfill({ status: 303, headers: { location: `${base}/listing/sample?divar=cancelled` } });
+        if (width === 1280) divarStatus = "connected";
+        return route.fulfill({ status: 303, headers: { location: `${base}/listing/sample?divar=${width === 1280 ? "connected" : "cancelled"}` } });
       }
       if (url.origin !== base) return route.abort();
       if (url.pathname === "/divar/v1/connection") {
@@ -52,6 +53,7 @@ try {
       if (url.pathname === "/score-details/sample") return route.fulfill({ status: 404, json: {} });
       return route.continue();
     });
+    if (width === 390) await page.addInitScript(() => { window.open = () => null; });
     await page.goto(`${base}/catalog`, { waitUntil: "domcontentloaded" });
     await page.getByText("فایل نمونه").first().waitFor({ timeout: 20_000 });
     assert.ok(await page.getByText("تحلیل قدیمی").count());
@@ -72,8 +74,11 @@ try {
       await divar.getByText(/اتصال حساب دیوار لغو شد/).waitFor();
       assert.equal(page.url(), `${base}/listing/sample`);
     } else {
-      divarStatus = "connected";
-      await page.reload();
+      const opened = page.waitForEvent("popup", { timeout: 5000 });
+      await divar.getByRole("button", { name: "اتصال حساب دیوار" }).click();
+      const popup = await opened;
+      await popup.waitForEvent("close", { timeout: 10000 });
+      assert.equal(page.url(), `${base}/listing/sample`);
       await divar.getByText("حساب دیوار متصل است.").waitFor();
       await divar.getByRole("button", { name: "قطع اتصال" }).click();
       await divar.getByText("حساب دیوار متصل نیست.").waitFor();

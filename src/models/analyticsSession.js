@@ -22,6 +22,7 @@ const analyticsSessionSchema = new Schema({
   expiresAt: { type: Date, required: true },
   revokedAt: { type: Date, default: null },
   divarPending: { type: divarPendingSchema, default: null },
+  divarEncryptedToken: { type: String, select: false, maxlength: 11000 },
   divarConnectedUntil: { type: Date, default: null },
   createdAt: { type: Date, required: true, default: Date.now },
 }, { strict: "throw", versionKey: false, minimize: false });

@@ -385,6 +385,11 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           ? await store.publicListing(token, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
           : store.getListing(token);
         if (!listing || getDivarToken(listing.url) !== token) return sendJson(response, 404, { error: "listing-not-found" });
+        const retryAfter = divar.retryAfter(session.principal);
+        if (retryAfter) {
+          response.setHeader("Retry-After", String(retryAfter));
+          return sendJson(response, 429, { error: "divar-sign-in-rate-limited" });
+        }
         const authorizeUrl = await divar.begin(session, token);
         return authorizeUrl ? sendJson(response, 200, { authorizeUrl }) : sendJson(response, 401, { error: "session-expired" });
       }

@@ -63,7 +63,7 @@ class MemoryIdentityRepository {
     Object.assign(current, changes);
     return { divarPending: previous };
   }
-  async revokeSession(digest, now) { const current = this.sessions.get(digest); if (current) current.revokedAt = now; }
+  async revokeSession(digest, now) { const current = this.sessions.get(digest); if (current) Object.assign(current, { revokedAt: now, divarEncryptedToken: null, divarPending: null }); }
 }
 
 class MongoIdentityRepository {
@@ -87,7 +87,7 @@ class MongoIdentityRepository {
     return AnalyticsSession.findOneAndUpdate(filter, { $set: changes }, { returnDocument: "before" })
       .select({ _id: 0, divarPending: 1 }).lean();
   }
-  async revokeSession(digest, now) { await AnalyticsSession.updateOne({ digest }, { $set: { revokedAt: now } }); }
+  async revokeSession(digest, now) { await AnalyticsSession.updateOne({ digest }, { $set: { revokedAt: now, divarEncryptedToken: null, divarPending: null } }); }
 }
 
 function identityError(code, message, status) {

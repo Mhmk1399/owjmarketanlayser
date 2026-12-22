@@ -219,6 +219,7 @@ export const config = {
     clientId: process.env.ANALYTICS_DIVAR_CLIENT_ID || "",
     clientSecret: process.env.ANALYTICS_DIVAR_CLIENT_SECRET || "",
     apiKey: process.env.ANALYTICS_DIVAR_API_KEY || "",
+    tokenKey: process.env.ANALYTICS_DIVAR_TOKEN_KEY || "",
   },
   paths: {
     data: path.join(serviceRoot, "data"),
