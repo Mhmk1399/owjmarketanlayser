@@ -1455,7 +1455,7 @@ tbody tr:hover { background: rgba(69, 229, 193, .025); }
    application bundle verifies the host-only Analytics session. */
 .analytics-auth-state { min-height:100vh; min-height:100dvh; display:grid; place-items:center; padding:24px; direction:rtl; background:#f7f8fa; }
 .analytics-auth-card { width:min(100%,480px); padding:34px; border:1px solid #e7e8ec; border-radius:20px; background:#fff; box-shadow:0 12px 34px rgba(24,31,41,.07); text-align:center; }
-.analytics-auth-mark { display:grid; place-items:center; width:58px; height:58px; margin:0 auto 20px; border-radius:18px; background:#f4eef8; color:#66308d; font-weight:900; }
+.analytics-auth-mark { display:grid; place-items:center; width:fit-content; padding-inline:16px; height:58px; margin:0 auto 20px; border-radius:18px; background:#f4eef8; color:#66308d; font-weight:900; }
 .analytics-auth-card h1 { margin:0 0 10px; font-size:22px; color:#202127; }
 .analytics-auth-card p { margin:0; color:#60646e; line-height:1.9; }
 .analytics-auth-card button,.analytics-auth-card a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; margin-top:22px; padding:10px 18px; border:0; border-radius:12px; background:#66308d; color:#fff; font:inherit; text-decoration:none; cursor:pointer; }

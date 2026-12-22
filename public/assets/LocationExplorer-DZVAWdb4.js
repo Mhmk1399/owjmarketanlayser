@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:public/assets/LocationExplorer-DZVAWdb4.js
 import{a as e,r as t}from"./index-DwfDG5HI.js";import{a as n,c as r,l as i,n as a,p as o,s}from"./shared-DbSrIcBA.js";import{n as c,t as l}from"./ListingAssignment-CFfhwold.js";var u=e(),d=t(),f={0:`کشور`,1:`استان`,2:`شهر`,4:`محله / منطقه`};function p(e){return String(e??``).replace(/[0-9]/g,e=>`۰۱۲۳۴۵۶۷۸۹`[Number(e)])}var m=`
+========
+import{i as e,o as t}from"./index-ufKjKxwu.js";import{a as n,c as r,l as i,n as a,p as o,s}from"./shared-BDZbk6LB.js";import{n as c,t as l}from"./ListingAssignment-BuNPCi1_.js";var u=t(),d=e(),f={0:`کشور`,1:`استان`,2:`شهر`,4:`محله / منطقه`};function p(e){return String(e??``).replace(/[0-9]/g,e=>`۰۱۲۳۴۵۶۷۸۹`[Number(e)])}var m=`
+>>>>>>>> 8c66b620d1c5265cb04f7c547fcc6c151ead4ba7:public/assets/LocationExplorer-B6lQLALL.js
   .owj-location-page {
     min-height: 100svh;
     width: 100%;

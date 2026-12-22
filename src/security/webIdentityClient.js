@@ -97,6 +97,19 @@ export class WebIdentityClient {
     }, requestId));
   }
 
+  async pushDevice({ subject, authorizationEstablishedAt, action, endpoint, keys, requestId }) {
+    const result = await this.request(new URL("push", this.exchangeUrl).href, {
+      version: 1, subject, authorizationEstablishedAt, action, endpoint, keys,
+    }, requestId, { timeoutMs: action === "test" ? 11000 : this.timeoutMs,
+      allowedStatuses: [400, 401, 403, 404, 409, 429, 503] });
+    if (result?.version !== 1) throw contractError("invalid-push-response", "Invalid response from Web");
+    if (action === "settings" && result.accountId === subject) {
+      return { accountId: subject, configured: result.configured === true, publicKey: result.publicKey || null };
+    }
+    if (action === "settings" || result.ok !== true) throw contractError("invalid-push-response", "Invalid response from Web");
+    return { ok: true };
+  }
+
   async listingAssignments({ subject, authorizationEstablishedAt, action, tokens, token, requestId }) {
     const requested = new Set(action === "summary" ? tokens : [token]);
     const value = await this.request(new URL("listing-assignments", this.exchangeUrl).href, {

@@ -599,7 +599,7 @@ export function AppHeader({ active }) {
             <Icon name="building" size={23} />
           </span>
           <span className="owj-app-header__brand-copy">
-            <strong>املاک اوج</strong>
+            <strong>اوج ملک</strong>
             <small>رصدخانه بازار مسکن</small>
           </span>
         </a>
@@ -620,7 +620,7 @@ export function AppFooter() {
   return (
     <footer className="owj-app-footer">
       <span>
-        <strong>املاک اوج</strong> · تحلیل بازار مسکن · فقط داده‌های عمومی
+        <strong>اوج ملک</strong> · تحلیل بازار مسکن · فقط داده‌های عمومی
       </span>
       <span>امتیازها ابزارهای تصمیم‌گیری آزمایشی هستند، نه توصیه سرمایه‌گذاری.</span>
     </footer>

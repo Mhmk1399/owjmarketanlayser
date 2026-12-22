@@ -1,0 +1,54 @@
+.market-push, .market-push-banner {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:16px;
+  border-radius:20px;
+  background:#f6f1fb;
+  color:#342443;
+  text-align:start;
+  font-size: .94rem;
+}
+.market-push { flex-wrap:wrap; justify-content:space-between; }
+.market-push__summary,.market-push__actions { display:flex; align-items:center; gap:10px; }
+.market-push__summary { flex:1 1 270px; }
+.market-push__actions { flex-wrap:wrap; margin-inline-start:auto; }
+.market-push svg,.market-push-banner svg { flex:none; color:#72439a; }
+.market-push p,.market-push-banner p { margin:3px 0 0; color:#574964; line-height:1.9; font-size:.84rem; }
+.market-push button,.market-push-banner button {
+  min-height:44px;
+  min-width:44px;
+  background:white;
+  border:0;
+  display:inline-grid;
+  place-items:center;
+  border-radius:13px;
+  cursor:pointer;
+  color:#542673;
+  font:inherit;
+  font-weight:700;
+}
+.market-push button { padding:8px 14px; font-size:.85rem; }
+.market-push button:last-child { background:#63308b; color:white; }
+.market-push button:disabled { opacity:.78; cursor:progress; }
+.market-push-banner {
+  position:fixed;
+  z-index:2000;
+  inset-inline:12px;
+  margin:auto;
+  max-width:410px;
+  top:calc(12px + env(safe-area-inset-top));
+  box-shadow:0 12px 40px #2c103433;
+}
+.market-push-banner a { flex:1; color:inherit; text-decoration:none; }
+.market-push-banner button { font-size:1.4rem; }
+@media (max-width:480px) {
+  .market-push__actions { width:100%; }
+  .market-push__actions button { flex:1 1 auto; }
+}
+@media (prefers-color-scheme:dark) {
+  .market-push,.market-push-banner { background:#282133; color:#fff; }
+  .market-push p,.market-push-banner p { color:#e4dae9; }
+  .market-push svg,.market-push-banner svg { color:#d5a5fc; }
+  .market-push button:last-child { background:#d7acfa; color:#2a113e; }
+}

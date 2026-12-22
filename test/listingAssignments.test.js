@@ -26,6 +26,9 @@ async function setup(t, scopes = ["analytics:read"]) {
       const body = JSON.parse(options.body);
       requests.push({ url, options, body });
       if (outage) throw new Error("connection failed");
+      if (String(url).endsWith("/analytics/push")) {
+        return Response.json({ version: 1, accountId: subject, configured: true, publicKey: "public", privateField: "omit" });
+      }
       if (body.token === "forbidden") return Response.json({ error: "staff-required" }, { status: 403 });
       if (body.token === "missing") return Response.json({ error: { code: "listing-not-found" } }, { status: 404 });
       const tokens = body.tokens || [body.token];
@@ -60,8 +63,29 @@ async function setup(t, scopes = ["analytics:read"]) {
   const get = path => fetch(`http://127.0.0.1:${server.address().port}` + path, {
     headers: { cookie: "owj_analytics_session=employee-session" },
   });
-  return { requests, request, get, setOutage: value => { outage = value; } };
+  const push = (body, headers = {}) => fetch(`http://127.0.0.1:${server.address().port}/analytics-push`, {
+    method: "POST", headers: { origin, "content-type": "application/json", cookie: "owj_analytics_session=employee-session", ...headers },
+    body: JSON.stringify(body),
+  });
+  return { requests, request, get, push, setOutage: value => { outage = value; } };
 }
+
+test("market push binds settings to the current session and returns only the public key", async t => {
+  const { push, requests, setOutage } = await setup(t);
+  const body = { action: "settings", accountId: subject, subject: "other" };
+  assert.equal((await push(body, { cookie: "" })).status, 401);
+  assert.equal((await push(body, { origin: "https://unrelated.example" })).status, 403);
+  assert.equal((await push({ ...body, accountId: "other" })).status, 400);
+  assert.equal(requests.length, 0);
+  const res = await push(body);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await res.json(), { accountId: subject, configured: true, publicKey: "public" });
+  assert.equal(requests[0].url, "http://web:3000/api/internal/v1/analytics/push");
+  assert.deepEqual(requests[0].body, { version: 1, subject, action: "settings", authorizationEstablishedAt: originalTime.toISOString() });
+  setOutage(true);
+  assert.equal((await push(body)).status, 503);
+});
 
 test("bridges self-assignments with the session identity and exposes only staff names and a panel link", async (t) => {
   const { request, requests } = await setup(t);
