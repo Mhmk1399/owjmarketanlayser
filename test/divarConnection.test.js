@@ -1,3 +1,4 @@
+import { createDecipheriv, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAnalyticsServer } from "../src/api/server.js";
@@ -8,7 +9,7 @@ const path = "/divar/v1/connection";
 const token = "public-listing";
 const accessToken = "opaque-synthetic-access-token";
 
-async function setup(t, { enabled = true, userStatus = 200, scope = "USER_ID" } = {}) {
+async function setup(t, { tokenKey, enabled = true, userStatus = 200, scope = "USER_ID" } = {}) {
   let time = Date.now();
   const calls = [];
   const logs = [];
@@ -25,7 +26,7 @@ async function setup(t, { enabled = true, userStatus = 200, scope = "USER_ID" } 
   }
   const server = createAnalyticsServer({ identityAdapter: identity,
     config: { paths: {}, security: { webServiceToken: "synthetic-service" },
-      divar: { enabled, clientId: "test-app", clientSecret: "synthetic-client-secret", apiKey: "synthetic-api-key" } },
+      divar: { enabled, tokenKey, clientId: "test-app", clientSecret: "synthetic-client-secret", apiKey: "synthetic-api-key" } },
     store: { getListing: value => value === token ? { token, url: `https://divar.ir/v/${token}` } : null },
     analytics: {}, crawler: {}, logger: Object.fromEntries(["info", "warn", "error"].map(key => [key, (...args) => logs.push(args)])),
     divarOptions: { now: () => time, async fetchImpl(url, options) {
@@ -123,4 +124,43 @@ test("Divar is disabled by default and the disabled status makes no provider req
   assert.deepEqual(await (await request(path)).json(), { status: "unavailable" });
   assert.equal((await request(path, { method: "POST", body: { listingToken: token } })).status, 503);
   assert.deepEqual(calls, []);
+});
+
+test("encrypted access tokens are bound to one session and cleared on disconnect and revocation", async t => {
+  const key = randomBytes(32);
+  const { begin, callback, identity, request, logs } = await setup(t, { tokenKey: key.toString("base64") });
+  const session = () => identity.repository.getSession(identity.digest("alice"));
+  await callback(await begin(), { code: "synthetic-code" });
+  const stored = await session();
+  const bytes = Buffer.from(stored.divarEncryptedToken, "base64");
+  function open(user) {
+    const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+    cipher.setAAD(Buffer.from(identity.digest(user)));
+    cipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString();
+  }
+  assert.equal(open("alice"), accessToken);
+  assert.throws(() => open("bob"));
+  assert.throws(() => open("new-alice"));
+  assert.doesNotMatch(JSON.stringify([stored, logs]), /opaque-synthetic-access-token/);
+  assert.deepEqual(Object.keys(await (await request(path)).json()), ["status", "expiresAt"]);
+  await request(path, { method: "DELETE" });
+  assert.equal((await session()).divarEncryptedToken, null);
+  await callback(await begin(), { code: "new-code" });
+  assert.notEqual((await session()).divarEncryptedToken, stored.divarEncryptedToken);
+  await identity.repository.revokeSession(identity.digest("alice"), new Date());
+  assert.equal((await session()).divarEncryptedToken, null);
+});
+
+test("sign-in budget is shared across sessions of one consultant and recovers after a minute", async t => {
+  const { begin, request, advance, calls } = await setup(t);
+  await Promise.all(Array.from({ length: 5 }, () => begin()));
+  const blocked = await request(path, { method: "POST", body: { listingToken: token }, user: "new-alice" });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("retry-after"), "60");
+  await begin("bob");
+  assert.equal((await request(path, { method: "DELETE" })).status, 200);
+  advance(60_000);
+  await begin("new-alice");
+  assert.equal(calls.length, 0);
 });

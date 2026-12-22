@@ -9,6 +9,16 @@ const divarPendingSchema = new Schema({
   claimed: { type: Boolean, required: true },
 }, { _id: false, strict: "throw" });
 
+const divarPrivatePendingSchema = new Schema({
+  digest: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  did: { type: String, required: true, match: /^[0-9a-f-]{36}$/ },
+  cdid: { type: String, required: true, match: /^[0-9a-f-]{36}$/ },
+  preAuthSessionId: { type: String, required: true, maxlength: 2048 },
+  deviceId: { type: String, required: true, maxlength: 2048 },
+  expiresAt: { type: Date, required: true },
+  claimed: { type: Boolean, required: true },
+}, { _id: false, strict: "throw" });
+
 const analyticsSessionSchema = new Schema({
   digest: { type: String, required: true, unique: true, match: /^[a-f0-9]{64}$/ },
   subject: { type: String, required: true, match: /^[a-f0-9]{24}$/ },
@@ -22,7 +32,11 @@ const analyticsSessionSchema = new Schema({
   expiresAt: { type: Date, required: true },
   revokedAt: { type: Date, default: null },
   divarPending: { type: divarPendingSchema, default: null },
+  divarEncryptedToken: { type: String, select: false, maxlength: 11000 },
   divarConnectedUntil: { type: Date, default: null },
+  divarPrivatePending: { type: divarPrivatePendingSchema, default: null },
+  divarPrivateEncryptedToken: { type: String, select: false, maxlength: 11000 },
+  divarPrivateConnectedUntil: { type: Date, default: null },
   createdAt: { type: Date, required: true, default: Date.now },
 }, { strict: "throw", versionKey: false, minimize: false });
 

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 
 export const DIVAR_CONNECTION_PATH = "/divar/v1/connection";
 export const DIVAR_CALLBACK_PATH = "/divar/v1/callback";
@@ -36,12 +36,38 @@ export function createDivarConnection(options, identity, { fetchImpl = fetch, no
   if (!options?.enabled || !identity.enabled) return null;
   const { clientId, clientSecret, apiKey } = options;
   if (![clientId, clientSecret, apiKey].every(value => typeof value === "string" && value.trim())) return null;
+  const key = options.tokenKey ? Buffer.from(options.tokenKey, "base64") : null;
+  if (key && (key.length !== 32 || key.toString("base64") !== options.tokenKey)) return null;
+  function seal(token, session) {
+    if (!key) return null;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(Buffer.from(session.sessionDigest));
+    const encrypted = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+  }
+
+  // Share the rolling budget across all browser sessions for this Web subject.
+  const starts = new Map();
+  function retryAfter(subject) {
+    const time = now();
+    const cutoff = time - 60_000;
+    for (const [id, times] of starts) {
+      if (times.at(-1) <= cutoff) starts.delete(id);
+      else break;
+    }
+    const times = (starts.get(subject) || []).filter(t => t > cutoff);
+    if (times.length >= 5) return Math.ceil((times[0] - cutoff) / 1000);
+    starts.delete(subject);
+    starts.set(subject, [...times, time]);
+    return 0;
+  }
   const redirectUri = new URL(DIVAR_CALLBACK_PATH, identity.dashboardOrigin).href;
   const update = (session, pending, changes) => identity.repository.updateDivarSession(
     session.sessionDigest, new Date(now()), pending, changes,
   );
 
-  async function verifyAccount(code) {
+  async function verifyAccount(code, session) {
     try {
       const { status, data } = await providerJson(fetchImpl, TOKEN_URL, {
         method: "POST",
@@ -63,13 +89,14 @@ export function createDivarConnection(options, identity, { fetchImpl = fetch, no
       if (user.status === 403 || (user.data && !user.data.user_id)) return { result: "permission-denied" };
       if (typeof user.data?.user_id !== "string") return { result: "temporary-failure" };
       if (expiresAt <= now()) return { result: "authorization-expired" };
-      return { result: "connected", expiresAt };
+      return { result: "connected", expiresAt, encryptedToken: seal(data.access_token, session) };
     } catch {
       return { result: "temporary-failure" };
     }
   }
 
   return {
+    retryAfter,
     status(session) {
       if (!session.divarConnectedUntil) return { status: "disconnected" };
       const expiry = Math.min(Date.parse(session.divarConnectedUntil), Date.parse(session.session.expiresAt));
@@ -100,15 +127,18 @@ export function createDivarConnection(options, identity, { fetchImpl = fetch, no
       else if (query.has("error") && query.get("error") !== "access_denied") outcome = { result: "temporary-failure" };
       else if (!query.has("error") && code) {
         outcome = query.getAll("code").length === 1 && code.length <= 2048
-          ? await verifyAccount(code) : { result: "temporary-failure" };
+          ? await verifyAccount(code, session) : { result: "temporary-failure" };
       }
       const changes = { divarPending: null };
-      if (outcome.result === "connected") changes.divarConnectedUntil = new Date(outcome.expiresAt);
+      if (outcome.result === "connected") {
+        changes.divarConnectedUntil = new Date(outcome.expiresAt);
+        changes.divarEncryptedToken = outcome.encryptedToken;
+      }
       const saved = await update(session, { digest, claimed: true }, changes);
       return { listingToken: pending.listingToken, result: saved ? outcome.result : "authorization-expired" };
     },
     disconnect(session) {
-      return update(session, null, { divarPending: null, divarConnectedUntil: null });
+      return update(session, null, { divarPending: null, divarConnectedUntil: null, divarEncryptedToken: null });
     },
   };
 }

@@ -27,3 +27,38 @@
 .owj-divar-connection__actions button:disabled { opacity: .6; }
 .owj-divar-connection__actions button:not(:disabled) { cursor: pointer; }
 .owj-divar-connection__actions :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.owj-divar-connection__form {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+}
+.owj-divar-connection__form label { font-weight: 700; }
+.owj-divar-connection__form input {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+.owj-divar-connection__form input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.owj-divar-connection__form input[aria-invalid="true"] { border-width: 2px; }
+.owj-divar-connection__form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.owj-divar-connection__form-actions button {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.owj-divar-connection__form-actions button:disabled { opacity: .6; }
+.owj-divar-connection__form-actions button:not(:disabled) { cursor: pointer; }
+.owj-divar-connection__error { color: inherit; font-weight: 700; }
+.owj-divar-connection__contact { font-weight: 700; }
