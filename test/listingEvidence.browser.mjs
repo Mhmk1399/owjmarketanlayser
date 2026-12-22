@@ -30,18 +30,23 @@ try {
     await page.context().route("**/*", (route) => {
       const url = new URL(route.request().url());
       const reply = (value) => route.fulfill({ json: value });
-      if (url.origin === "https://oauth.divar.ir" && url.pathname === "/oauth2/auth") {
-        if (width === 1280) divarStatus = "connected";
-        return route.fulfill({ status: 303, headers: { location: `${base}/listing/sample?divar=${width === 1280 ? "connected" : "cancelled"}` } });
-      }
       if (url.origin !== base) return route.abort();
-      if (url.pathname === "/divar/v1/connection") {
-        if (route.request().method() === "POST") {
-          assert.deepEqual(route.request().postDataJSON(), { listingToken: "sample" });
-          return reply({ authorizeUrl: "https://oauth.divar.ir/oauth2/auth?state=synthetic" });
-        }
+      if (url.pathname === "/divar/v1/private-contact") {
         if (route.request().method() === "DELETE") divarStatus = "disconnected";
         return reply({ status: divarStatus, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      }
+      if (url.pathname === "/divar/v1/private-contact/login") {
+        assert.deepEqual(route.request().postDataJSON(), { phone: "09120000000" });
+        return reply({ status: "verification-required" });
+      }
+      if (url.pathname === "/divar/v1/private-contact/verify") {
+        assert.deepEqual(route.request().postDataJSON(), { code: "123456" });
+        divarStatus = "connected";
+        return reply({ status: "connected", expiresAt: new Date(Date.now() + 60_000).toISOString() });
+      }
+      if (url.pathname === "/divar/v1/private-contact/contact") {
+        assert.deepEqual(route.request().postDataJSON(), { listingToken: "sample" });
+        return reply({ phone: "09120000000" });
       }
       if (url.pathname === "/auth/v1/analytics/session") return reply({ authenticated: true, scopes: ["analytics:read"] });
       if (url.pathname === "/listings") return reply({ total: 1, listings: [listing] });
@@ -53,7 +58,6 @@ try {
       if (url.pathname === "/score-details/sample") return route.fulfill({ status: 404, json: {} });
       return route.continue();
     });
-    if (width === 390) await page.addInitScript(() => { window.open = () => null; });
     await page.goto(`${base}/catalog`, { waitUntil: "domcontentloaded" });
     await page.getByText("فایل نمونه").first().waitFor({ timeout: 20_000 });
     assert.ok(await page.getByText("تحلیل قدیمی").count());
@@ -65,20 +69,25 @@ try {
     assert.ok(await page.getByText("آخرین تغییر مشاهده‌شده").count());
     const divar = page.getByRole("region", { name: "تماس در دیوار" });
     assert.equal(await divar.getByRole("link", { name: "باز کردن آگهی در دیوار" }).getAttribute("href"), listing.url);
-    await divar.getByText(/نمایش شمارهٔ آگهی‌دهنده.*در دسترس نیست/).waitFor();
+    await divar.getByText(/شمارهٔ آگهی‌دهنده را پس از اتصال حساب دیوار مشاهده کنید/).waitFor();
     if (width === 320) {
       await divar.getByText("اتصال حساب دیوار برای این سامانه فعال نیست.").waitFor();
       assert.equal(await divar.getByRole("button").count(), 0);
     } else if (width === 390) {
       await divar.getByRole("button", { name: "اتصال حساب دیوار" }).click();
-      await divar.getByText(/اتصال حساب دیوار لغو شد/).waitFor();
-      assert.equal(page.url(), `${base}/listing/sample`);
+      await divar.getByLabel("شماره موبایل").fill("09120000000");
+      await divar.getByRole("button", { name: "ارسال کد ورود" }).click();
+      await divar.getByLabel("کد تایید").fill("123456");
+      await divar.getByRole("button", { name: "تایید کد" }).click();
+      await divar.getByText("حساب دیوار متصل است.").waitFor();
+      await divar.getByRole("button", { name: "مشاهده شماره تماس" }).click();
+      assert.equal(await divar.getByRole("link", { name: "۰۹۱۲۰۰۰۰۰۰۰" }).getAttribute("href"), "tel:09120000000");
     } else {
-      const opened = page.waitForEvent("popup", { timeout: 5000 });
       await divar.getByRole("button", { name: "اتصال حساب دیوار" }).click();
-      const popup = await opened;
-      await popup.waitForEvent("close", { timeout: 10000 });
-      assert.equal(page.url(), `${base}/listing/sample`);
+      await divar.getByLabel("شماره موبایل").fill("09120000000");
+      await divar.getByRole("button", { name: "ارسال کد ورود" }).click();
+      await divar.getByLabel("کد تایید").fill("123456");
+      await divar.getByRole("button", { name: "تایید کد" }).click();
       await divar.getByText("حساب دیوار متصل است.").waitFor();
       await divar.getByRole("button", { name: "قطع اتصال" }).click();
       await divar.getByText("حساب دیوار متصل نیست.").waitFor();
@@ -86,7 +95,7 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `detail overflow at ${width}`);
     await page.close();
   }
-  console.log("Browser checks passed: catalog, listing detail and Divar fallback at 320px, 390px and 1280px, plus mocked cancellation and disconnect.");
+  console.log("Browser checks passed: catalog, listing detail and private Divar contact flow at 320px, 390px and 1280px, plus mocked phone/OTP, lookup and disconnect.");
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));

@@ -5,7 +5,9 @@ The newer [apartment service roadmap](SERVICE_ROADMAP.md) and
 [collection/history contract](COLLECTION_HISTORY.md) distinguish delivered
 durable scheduling from pending production-soak and later service work.
 
-This plan keeps the service public-only. No task may introduce contact-number collection, authenticated Divar requests, bot credentials, or contact endpoints.
+The crawler remains public-only. Private-contact collection is an explicit,
+server-side opt-in feature outside the crawler and must not be enabled by
+crawler configuration or used by crawler processes.
 
 ## Scope decision
 

@@ -14,6 +14,13 @@ import { OpenAIVoiceService } from "../services/openaiVoice.js";
 import { authorizeAnalyticsRequestWithIdentity, PUBLIC_DASHBOARD_FILE } from "../security/authorization.js";
 import { createAnalyticsIdentityAdapter } from "../security/analyticsIdentityAdapter.js";
 import { createDivarConnection, DIVAR_CALLBACK_PATH, DIVAR_CONNECTION_PATH, DIVAR_LISTING_TOKEN } from "../security/divarConnection.js";
+import {
+  createDivarPrivateContact,
+  DIVAR_PRIVATE_CONTACT_PATH,
+  DIVAR_PRIVATE_LOGIN_PATH,
+  DIVAR_PRIVATE_LOOKUP_PATH,
+  DIVAR_PRIVATE_VERIFY_PATH,
+} from "../security/divarPrivateContact.js";
 import { getDivarToken } from "../utils/divarUrl.js";
 
 function sendJson(response, status, value, { maximumBytes = null } = {}) {
@@ -256,9 +263,10 @@ function dashboardRoute(pathname) {
     || /^\/listing\/[A-Za-z0-9_-]+$/.test(pathname);
 }
 
-export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null, divarOptions }) {
+export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null, divarOptions, divarPrivateOptions }) {
   const identity = identityAdapter || createAnalyticsIdentityAdapter(config);
   const divar = createDivarConnection(config.divar, identity, divarOptions);
+  const divarPrivate = createDivarPrivateContact(config.divar, identity, divarPrivateOptions);
   const scenarioModel = store.scoringScenarioModel;
   let recommendationAnalysisCache = { key: null, value: new Map() };
   let activeBuyerSearches = 0;
@@ -363,6 +371,79 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           requestId, action: data.action, endpoint: data.endpoint, keys: data.keys,
         });
         return sendJson(response, 200, result);
+      }
+      const privateContactRoute = [
+        DIVAR_PRIVATE_CONTACT_PATH,
+        DIVAR_PRIVATE_LOGIN_PATH,
+        DIVAR_PRIVATE_VERIFY_PATH,
+        DIVAR_PRIVATE_LOOKUP_PATH,
+      ].includes(originalPath);
+      if (privateContactRoute) {
+        response.setHeader("Referrer-Policy", "no-referrer");
+        const allowedMethods = originalPath === DIVAR_PRIVATE_CONTACT_PATH
+          ? ["GET", "DELETE"] : ["POST"];
+        if (!allowedMethods.includes(request.method)) {
+          return sendJson(response, 405, { error: "method-not-allowed" });
+        }
+        if (!divarPrivate) {
+          return request.method === "GET"
+            ? sendJson(response, 200, { status: "unavailable" })
+            : sendJson(response, 503, { error: "divar-private-contact-not-configured" });
+        }
+        if (request.method !== "GET") identity.validateOrigin(request);
+        const session = await identity.authenticate(request, { requiredScope: "analytics:catalog", requestId });
+        if (!session.ok) return sendJson(response, session.status, { error: session.error });
+        if (request.method === "GET") return sendJson(response, 200, await divarPrivate.status(session));
+        if (request.method === "DELETE") {
+          return await divarPrivate.disconnect(session)
+            ? sendJson(response, 200, { status: "disconnected" })
+            : sendJson(response, 401, { error: "session-expired" });
+        }
+        if (String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+          return sendJson(response, 415, { error: "json-required" });
+        }
+        const body = await readJsonBody(request, 1_024);
+        if (originalPath === DIVAR_PRIVATE_LOGIN_PATH) {
+          const phone = body?.phone;
+          if (typeof phone !== "string" || !/^09\d{9}$/.test(phone)) {
+            return sendJson(response, 400, { error: "invalid-phone" });
+          }
+          const retryAfter = divarPrivate.retryAfter(session.principal, "login");
+          if (retryAfter) {
+            response.setHeader("Retry-After", String(retryAfter));
+            return sendJson(response, 429, { error: "divar-sign-in-rate-limited" });
+          }
+          const result = await divarPrivate.begin(session, phone);
+          return result ? sendJson(response, 200, result)
+            : sendJson(response, 401, { error: "session-expired" });
+        }
+        if (originalPath === DIVAR_PRIVATE_VERIFY_PATH) {
+          const code = body?.code;
+          if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) {
+            return sendJson(response, 400, { error: "invalid-verification-code" });
+          }
+          const result = await divarPrivate.verify(session, code);
+          return result ? sendJson(response, 200, result)
+            : sendJson(response, 400, { error: "verification-expired" });
+        }
+        const listingToken = body?.listingToken;
+        if (typeof listingToken !== "string" || !DIVAR_LISTING_TOKEN.test(listingToken)) {
+          return sendJson(response, 400, { error: "invalid-listing-token" });
+        }
+        const listing = typeof store.publicListing === "function"
+          ? await store.publicListing(listingToken, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
+          : store.getListing(listingToken);
+        if (!listing || getDivarToken(listing.url) !== listingToken) {
+          return sendJson(response, 404, { error: "listing-not-found" });
+        }
+        const retryAfter = divarPrivate.retryAfter(session.principal, "lookup");
+        if (retryAfter) {
+          response.setHeader("Retry-After", String(retryAfter));
+          return sendJson(response, 429, { error: "divar-contact-rate-limited" });
+        }
+        const result = await divarPrivate.lookup(session, listingToken);
+        return result ? sendJson(response, 200, result)
+          : sendJson(response, 401, { error: "private-contact-not-connected" });
       }
       if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
         response.setHeader("Referrer-Policy", "no-referrer");
@@ -1317,6 +1398,26 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         if (error.status === 400) return sendJson(response, 400, { error: "invalid-json" });
         if (error.status === 413) return sendJson(response, 413, { error: "request-too-large" });
         return sendJson(response, 503, { error: "divar-temporarily-unavailable" });
+      }
+      const privateContactFailure = [
+        DIVAR_PRIVATE_CONTACT_PATH,
+        DIVAR_PRIVATE_LOGIN_PATH,
+        DIVAR_PRIVATE_VERIFY_PATH,
+        DIVAR_PRIVATE_LOOKUP_PATH,
+      ].includes(originalPath);
+      if (privateContactFailure) {
+        logger.warn("divar.private-contact.failed", "Private Divar contact request failed", { requestId });
+        if (error.code === "invalid-origin") return sendJson(response, 403, { error: "invalid-origin" });
+        if (error.status === 400) return sendJson(response, 400, { error: "invalid-json" });
+        if (error.status === 413) return sendJson(response, 413, { error: "request-too-large" });
+        if (error.message === "DIVAR_LOGIN_REJECTED") return sendJson(response, 401, { error: "divar-login-rejected" });
+        if (error.message === "DIVAR_CAPTCHA_REQUIRED") return sendJson(response, 409, { error: "divar-captcha-required" });
+        if (error.message === "DIVAR_ACCESS_BLOCKED") return sendJson(response, 429, { error: "divar-access-blocked" });
+        if (error.message === "INVALID_PHONE" || error.message === "INVALID_LOGIN_INPUT"
+          || error.message === "INVALID_CONTACT_INPUT") {
+          return sendJson(response, 400, { error: "invalid-divar-input" });
+        }
+        return sendJson(response, 502, { error: "divar-private-contact-unavailable" });
       }
       logger.error("http.failure", "JSON API request failed", {
         requestId,

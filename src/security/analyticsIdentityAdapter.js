@@ -55,6 +55,24 @@ class MemoryIdentityRepository {
     Object.assign(current, value);
     return true;
   }
+  async getDivarPrivateSession(digest, now) {
+    const current = this.sessions.get(digest);
+    if (!current || current.revokedAt || new Date(current.expiresAt) <= now) return null;
+    return {
+      expiresAt: current.expiresAt,
+      divarPrivatePending: current.divarPrivatePending || null,
+      divarPrivateEncryptedToken: current.divarPrivateEncryptedToken || null,
+      divarPrivateConnectedUntil: current.divarPrivateConnectedUntil || null,
+    };
+  }
+  async updateDivarPrivateSession(digest, now, pending, changes) {
+    const current = this.sessions.get(digest);
+    if (!current || current.revokedAt || new Date(current.expiresAt) <= now) return false;
+    if (pending && (current.divarPrivatePending?.digest !== pending.digest
+      || current.divarPrivatePending.claimed !== pending.claimed)) return false;
+    Object.assign(current, changes);
+    return true;
+  }
   async updateDivarSession(digest, now, pending, changes) {
     const current = this.sessions.get(digest);
     if (!current || current.revokedAt || new Date(current.expiresAt) <= now) return null;
@@ -63,7 +81,16 @@ class MemoryIdentityRepository {
     Object.assign(current, changes);
     return { divarPending: previous };
   }
-  async revokeSession(digest, now) { const current = this.sessions.get(digest); if (current) Object.assign(current, { revokedAt: now, divarEncryptedToken: null, divarPending: null }); }
+  async revokeSession(digest, now) {
+    const current = this.sessions.get(digest);
+    if (current) Object.assign(current, {
+      revokedAt: now,
+      divarEncryptedToken: null,
+      divarPending: null,
+      divarPrivateEncryptedToken: null,
+      divarPrivatePending: null,
+    });
+  }
 }
 
 class MongoIdentityRepository {
@@ -74,6 +101,12 @@ class MongoIdentityRepository {
   }
   async createSession(value) { await AnalyticsSession.create(value); }
   async getSession(digest) { return AnalyticsSession.findOne({ digest }).lean(); }
+  async getDivarPrivateSession(digest, now) {
+    return AnalyticsSession.findOne({ digest, revokedAt: null, expiresAt: { $gt: now } })
+      .select({ _id: 0, expiresAt: 1, divarPrivatePending: 1,
+        divarPrivateEncryptedToken: 1, divarPrivateConnectedUntil: 1 })
+      .lean();
+  }
   async updateSession(digest, value) {
     const result = await AnalyticsSession.updateOne({ digest, revokedAt: null }, { $set: value });
     return result.matchedCount === 1;
@@ -87,7 +120,26 @@ class MongoIdentityRepository {
     return AnalyticsSession.findOneAndUpdate(filter, { $set: changes }, { returnDocument: "before" })
       .select({ _id: 0, divarPending: 1 }).lean();
   }
-  async revokeSession(digest, now) { await AnalyticsSession.updateOne({ digest }, { $set: { revokedAt: now, divarEncryptedToken: null, divarPending: null } }); }
+  async updateDivarPrivateSession(digest, now, pending, changes) {
+    const filter = { digest, revokedAt: null, expiresAt: { $gt: now } };
+    if (pending) {
+      filter["divarPrivatePending.digest"] = pending.digest;
+      filter["divarPrivatePending.claimed"] = pending.claimed;
+    }
+    const result = await AnalyticsSession.updateOne(filter, { $set: changes });
+    return result.matchedCount === 1;
+  }
+  async revokeSession(digest, now) {
+    await AnalyticsSession.updateOne({ digest }, {
+      $set: {
+        revokedAt: now,
+        divarEncryptedToken: null,
+        divarPending: null,
+        divarPrivateEncryptedToken: null,
+        divarPrivatePending: null,
+      },
+    });
+  }
 }
 
 function identityError(code, message, status) {

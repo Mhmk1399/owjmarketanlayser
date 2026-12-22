@@ -216,6 +216,7 @@ export const config = {
   },
   divar: {
     enabled: bool(process.env.ANALYTICS_DIVAR_ENABLED, false),
+    privateContactEnabled: bool(process.env.ANALYTICS_DIVAR_PRIVATE_CONTACT_ENABLED, false),
     clientId: process.env.ANALYTICS_DIVAR_CLIENT_ID || "",
     clientSecret: process.env.ANALYTICS_DIVAR_CLIENT_SECRET || "",
     apiKey: process.env.ANALYTICS_DIVAR_API_KEY || "",

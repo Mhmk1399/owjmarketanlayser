@@ -1,8 +1,4 @@
-<<<<<<<< HEAD:public/assets/ScoringAnalyticsPage-D1GzcTzU.js
-import{a as e,r as t}from"./index-DwfDG5HI.js";import{a as n,c as r,d as i,i as a,l as o,n as s,o as c,t as l,u}from"./shared-DbSrIcBA.js";import{t as d}from"./DynamicSelect-dHpXTBn3.js";import{n as f,r as p,t as m}from"./tableTools-CApTCIiU.js";var h=e(),g=t(),_={primary:`#66308d`,primaryMuted:`#f4eef8`,secondary:`#01ae9b`,secondaryDark:`#087f73`,secondaryMuted:`#e9f8f5`,green:`#14785f`,greenMuted:`#eaf7f0`,orange:`#ae6c27`,orangeMuted:`#fff5e8`,red:`#b6404b`,redMuted:`#fff0f1`,gray:`#777e89`},v=`
-========
-import{i as e,o as t}from"./index-ufKjKxwu.js";import{a as n,c as r,d as i,i as a,l as o,n as s,o as c,t as l,u}from"./shared-BDZbk6LB.js";import{t as d}from"./DynamicSelect-Dy7wTVo1.js";import{n as f,r as p,t as m}from"./tableTools-CSIPpkug.js";var h=t(),g=e(),_={primary:`#66308d`,primaryMuted:`#f4eef8`,secondary:`#01ae9b`,secondaryDark:`#087f73`,secondaryMuted:`#e9f8f5`,green:`#14785f`,greenMuted:`#eaf7f0`,orange:`#ae6c27`,orangeMuted:`#fff5e8`,red:`#b6404b`,redMuted:`#fff0f1`,gray:`#777e89`},v=`
->>>>>>>> 8c66b620d1c5265cb04f7c547fcc6c151ead4ba7:public/assets/ScoringAnalyticsPage-X-VaHyzy.js
+import{i as e,o as t}from"./index-BZ2vh03g.js";import{a as n,c as r,d as i,i as a,l as o,n as s,o as c,t as l,u}from"./shared-BFgzwtKZ.js";import{t as d}from"./DynamicSelect-AQ6jGriH.js";import{n as f,r as p,t as m}from"./tableTools-DwVxLcwD.js";var h=t(),g=e(),_={primary:`#66308d`,primaryMuted:`#f4eef8`,secondary:`#01ae9b`,secondaryDark:`#087f73`,secondaryMuted:`#e9f8f5`,green:`#14785f`,greenMuted:`#eaf7f0`,orange:`#ae6c27`,orangeMuted:`#fff5e8`,red:`#b6404b`,redMuted:`#fff0f1`,gray:`#777e89`},v=`
   .owj-analytics {
     --oa-page: #f7f8fa;
     --oa-paper: #ffffff;

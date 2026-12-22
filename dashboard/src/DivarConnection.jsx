@@ -1,69 +1,93 @@
 import { useEffect, useRef, useState } from "react";
 import "./DivarConnection.css";
 
-const endpoint = "/divar/v1/connection";
+const endpoint = "/divar/v1/private-contact";
+const endpoints = {
+  status: endpoint,
+  login: `${endpoint}/login`,
+  verify: `${endpoint}/verify`,
+  contact: `${endpoint}/contact`,
+};
 const messages = {
-  "rate-limited": "تعداد درخواست‌های اتصال زیاد است. یک دقیقه دیگر تلاش کنید.",
+  "rate-limited": "تعداد درخواست‌ها زیاد است. یک دقیقه دیگر تلاش کنید.",
   loading: "در حال بررسی اتصال به دیوار…",
   unavailable: "اتصال حساب دیوار برای این سامانه فعال نیست.",
   disconnected: "حساب دیوار متصل نیست.",
   connected: "حساب دیوار متصل است.",
   expired: "اتصال حساب دیوار منقضی شده است. دوباره حساب را متصل کنید.",
   "sign-in-required": "نشست اوج ملک منقضی شده است. برای ورود دوباره همین صفحه را بازخوانی کنید.",
-  "permission-denied": "مجوز اتصال حساب دیوار تأیید نشد.",
+  "permission-denied": "مجوز استفاده از تماس دیوار تأیید نشد.",
   "temporary-failure": "بررسی یا تغییر اتصال دیوار ممکن نشد. دوباره تلاش کنید.",
-};
-const callbackMessages = {
-  cancelled: "اتصال حساب دیوار لغو شد.",
-  "authorization-expired": "مهلت درخواست اتصال دیوار تمام شد. دوباره تلاش کنید.",
-  "permission-denied": messages["permission-denied"],
-  "temporary-failure": messages["temporary-failure"],
+  "captcha-required": "دیوار درخواست تأیید امنیتی دارد. بعد از تکمیل آن دوباره تلاش کنید.",
+  "access-blocked": "دسترسی دیوار فعلاً مسدود است. کمی بعد دوباره تلاش کنید.",
+  "login-rejected": "ورود دیوار تأیید نشد. شماره یا کد را بررسی کنید.",
+  "verification-expired": "مهلت کد ورود تمام شده است. دوباره شماره را وارد کنید.",
+  "invalid-phone": "شماره موبایل باید با ۰۹ شروع شود و ۱۱ رقم داشته باشد.",
+  "invalid-code": "کد تایید باید بین ۴ تا ۸ رقم باشد.",
+  "listing-not-found": "این آگهی در سامانه پیدا نشد.",
+  "not-connected": "ابتدا حساب دیوار را متصل کنید.",
 };
 
-async function connectionRequest(method, options = {}) {
-  const { signal, listingToken } = options;
-  const response = await fetch(endpoint, {
-    method, signal, credentials: "same-origin", cache: "no-store",
-    headers: { accept: "application/json", ...(listingToken ? { "content-type": "application/json" } : {}) },
-    ...(listingToken ? { body: JSON.stringify({ listingToken }) } : {}),
+function errorStatus(status, code) {
+  if (status === 429) return "rate-limited";
+  if (status === 401) return "sign-in-required";
+  if (status === 403) return "permission-denied";
+  if (status === 503) return "unavailable";
+  if (status === 404) return "listing-not-found";
+  if (code === "divar-captcha-required") return "captcha-required";
+  if (code === "divar-access-blocked") return "access-blocked";
+  if (code === "divar-login-rejected") return "login-rejected";
+  if (code === "verification-expired") return "verification-expired";
+  if (code === "invalid-phone") return "invalid-phone";
+  if (code === "invalid-verification-code") return "invalid-code";
+  if (code === "private-contact-not-connected") return "not-connected";
+  return "temporary-failure";
+}
+
+async function privateContactRequest(route, method, body = null, signal) {
+  const response = await fetch(route, {
+    method,
+    signal,
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: {
+      accept: "application/json",
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  if (!response.ok) {
-    const status = response.status === 429 ? "rate-limited" : response.status === 401 ? "sign-in-required"
-      : response.status === 403 ? "permission-denied" : "temporary-failure";
-    return { status };
+  let value = {};
+  try {
+    value = await response.json();
+  } catch {
+    value = {};
   }
-  return response.json();
+  if (!response.ok) return { status: errorStatus(response.status, value.error) };
+  return value;
+}
+
+function persianDigits(value) {
+  return String(value).replace(/[0-9]/g, (digit) => String.fromCharCode(0x06f0 + Number(digit)));
 }
 
 export default function DivarConnection({ token, listingUrl }) {
   const [connection, setConnection] = useState({ status: "loading" });
-  const [notice, setNotice] = useState(() => {
-    const result = new URLSearchParams(window.location.search).get("divar");
-    return Object.hasOwn(callbackMessages, result) ? callbackMessages[result] : "";
-  });
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [contactBusy, setContactBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-
-  const cleanup = useRef(null);
-  useEffect(() => () => cleanup.current?.(), []);
+  const [mode, setMode] = useState(null);
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [phoneError, setPhoneError] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [contactPhone, setContactPhone] = useState(null);
+  const phoneRef = useRef(null);
+  const codeRef = useRef(null);
 
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.has("divar")) {
-      const result = url.searchParams.get("divar");
-      const channelName = sessionStorage.getItem("divar-callback");
-      if (channelName && "BroadcastChannel" in window) {
-        sessionStorage.removeItem("divar-callback");
-        const channel = new BroadcastChannel(channelName);
-        channel.postMessage(result);
-        channel.close();
-        window.close();
-      }
-      url.searchParams.delete("divar");
-      window.history.replaceState(window.history.state, "", url);
-    }
     const controller = new AbortController();
-    connectionRequest("GET", { signal: controller.signal }).then(result => {
+    privateContactRequest(endpoints.status, "GET", null, controller.signal).then((result) => {
       if (!controller.signal.aborted) setConnection(result);
     }).catch(() => {
       if (!controller.signal.aborted) setConnection({ status: "temporary-failure" });
@@ -74,91 +98,192 @@ export default function DivarConnection({ token, listingUrl }) {
   useEffect(() => {
     if (connection.status !== "connected") return;
     const ms = Date.parse(connection.expiresAt) - Date.now();
+    if (!Number.isFinite(ms)) return;
     const timeout = window.setTimeout(() => setConnection({ status: "expired" }), Math.max(0, ms));
     return () => window.clearTimeout(timeout);
   }, [connection]);
 
-  async function change(method) {
+  useEffect(() => {
+    if (mode === "phone") phoneRef.current?.focus();
+    if (mode === "otp") codeRef.current?.focus();
+  }, [mode]);
+
+  function showFailure(result) {
+    setNotice(messages[result.status] || messages["temporary-failure"]);
+  }
+
+  async function submitPhone(event) {
+    event.preventDefault();
+    if (!/^09\d{9}$/.test(phone)) {
+      setPhoneError(messages["invalid-phone"]);
+      phoneRef.current?.focus();
+      return;
+    }
+    setPhoneError("");
     setBusy(true);
     setNotice("");
-    let popup;
-    let channel;
-    let timer;
-    function close() {
-      clearInterval(timer);
-      channel?.close();
-      popup?.close();
-      cleanup.current = null;
-    }
     try {
-      if (method === "POST" && "BroadcastChannel" in window && window.crypto.randomUUID) {
-        popup = window.open("about:blank", "_blank", "popup,width=480,height=720");
-        if (popup) {
-          popup.opener = null;
-          channel = new BroadcastChannel(crypto.randomUUID());
-          popup.sessionStorage.setItem("divar-callback", channel.name);
-          cleanup.current = close;
-        }
+      const result = await privateContactRequest(endpoints.login, "POST", { phone }, null);
+      if (result.status === "verification-required") {
+        setMode("otp");
+        setCode("");
+        setCodeError("");
+        setNotice("کد تایید ارسال شد. کد دریافتی را وارد کنید.");
+      } else {
+        showFailure(result);
       }
-      const result = await connectionRequest(method, method === "POST" ? { listingToken: token } : {});
-      if (method === "POST" && result.authorizeUrl) {
-        const target = new URL(result.authorizeUrl);
-        if (target.origin !== "https://oauth.divar.ir" || target.pathname !== "/oauth2/auth") throw new Error("Invalid authorization URL");
-        if (!popup) {
-          window.location.assign(target.href);
-          return;
-        }
-        if (popup.closed) {
-          close();
-          setNotice(callbackMessages.cancelled);
-          setBusy(false);
-          return;
-        }
-        const finish = outcome => {
-          close();
-          setNotice(Object.hasOwn(callbackMessages, outcome) ? callbackMessages[outcome] : "");
-          setBusy(false);
-          setRevision(value => value + 1);
-        };
-        channel.onmessage = event => finish(event.data);
-        const deadline = Date.now() + 300_000;
-        timer = window.setInterval(() => {
-          if (popup.closed) finish("cancelled");
-          else if (Date.now() >= deadline) finish("authorization-expired");
-        }, 500);
-        popup.location.replace(target.href);
-        return;
-      }
-      if (["temporary-failure", "rate-limited"].includes(result.status)) setNotice(messages[result.status]);
-      else setConnection(result);
     } catch {
       setNotice(messages["temporary-failure"]);
+    } finally {
+      setBusy(false);
     }
-    close();
-    setBusy(false);
+  }
+
+  async function submitCode(event) {
+    event.preventDefault();
+    if (!/^\d{4,8}$/.test(code)) {
+      setCodeError(messages["invalid-code"]);
+      codeRef.current?.focus();
+      return;
+    }
+    setCodeError("");
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await privateContactRequest(endpoints.verify, "POST", { code }, null);
+      if (result.status === "connected") {
+        setConnection(result);
+        setMode(null);
+        setContactPhone(null);
+        setNotice("اتصال حساب دیوار انجام شد.");
+      } else {
+        showFailure(result);
+      }
+    } catch {
+      setNotice(messages["temporary-failure"]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disconnect() {
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await privateContactRequest(endpoints.status, "DELETE");
+      if (result.status === "disconnected") {
+        setConnection(result);
+        setContactPhone(null);
+        setMode(null);
+      } else {
+        showFailure(result);
+      }
+    } catch {
+      setNotice(messages["temporary-failure"]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function viewContact() {
+    setContactBusy(true);
+    setNotice("");
+    try {
+      const result = await privateContactRequest(endpoints.contact, "POST", { listingToken: token }, null);
+      if (typeof result.phone === "string" && /^09\d{9}$/.test(result.phone)) {
+        setContactPhone(result.phone);
+      } else {
+        showFailure(result);
+      }
+    } catch {
+      setNotice(messages["temporary-failure"]);
+    } finally {
+      setContactBusy(false);
+    }
+  }
+
+  function startConnection() {
+    setNotice("");
+    setPhoneError("");
+    setCodeError("");
+    setMode("phone");
   }
 
   const { status } = connection;
   const connected = status === "connected";
+  const canConnect = !["loading", "unavailable", "sign-in-required", "temporary-failure", "permission-denied"].includes(status);
+
   return <section className="owj-divar-connection" aria-label="تماس در دیوار">
     <h2>تماس در دیوار</h2>
-    <p>نمایش شمارهٔ آگهی‌دهنده در این سامانه در دسترس نیست. گزینه‌های تماس را در خود دیوار بررسی کنید.</p>
+    <p>شمارهٔ آگهی‌دهنده را پس از اتصال حساب دیوار مشاهده کنید.</p>
     <div className="owj-divar-connection__actions">
       <a href={listingUrl} target="_blank" rel="noreferrer">باز کردن آگهی در دیوار</a>
-      {!["loading", "unavailable", "sign-in-required", "temporary-failure", "permission-denied"].includes(status) && <>
-        <button type="button" disabled={busy} onClick={() => void change("POST")}>
-          {connected || status === "expired" ? "اتصال دوباره به دیوار" : "اتصال حساب دیوار"}
-        </button>
-        {(connected || status === "expired") && <button type="button" disabled={busy} onClick={() => void change("DELETE")}>
-          قطع اتصال
-        </button>}
-      </>}
-      {status === "sign-in-required" && <button type="button" onClick={() => window.location.reload()}>بازخوانی صفحه</button>}
+      {connected && <button type="button" disabled={busy || contactBusy} onClick={() => void viewContact()}>
+        مشاهده شماره تماس
+      </button>}
+      {canConnect && <button type="button" disabled={busy} onClick={startConnection}>
+        {connected || status === "expired" ? "اتصال دوباره به دیوار" : "اتصال حساب دیوار"}
+      </button>}
+      {(connected || status === "expired") && <button type="button" disabled={busy} onClick={() => void disconnect()}>
+        قطع اتصال
+      </button>}
+      {status === "sign-in-required" && <button type="button" onClick={() => window.location.reload()}>
+        بازخوانی صفحه
+      </button>}
       {status === "temporary-failure" && <button type="button" onClick={() => {
         setConnection({ status: "loading" });
-        setRevision(value => value + 1);
+        setRevision((value) => value + 1);
       }}>تلاش دوباره</button>}
     </div>
-    <p role="status">{busy ? "در حال انجام درخواست…" : [messages[status], notice].filter(Boolean).join(" ")}</p>
+
+    {mode === "phone" && <form className="owj-divar-connection__form" onSubmit={submitPhone} noValidate>
+      <label htmlFor="divar-private-phone">شماره موبایل</label>
+      <input
+        ref={phoneRef}
+        id="divar-private-phone"
+        name="phone"
+        type="tel"
+        inputMode="tel"
+        autoComplete="tel"
+        value={phone}
+        aria-invalid={Boolean(phoneError)}
+        aria-describedby={phoneError ? "divar-private-phone-error" : undefined}
+        onBlur={() => setPhoneError(/^09\d{9}$/.test(phone) ? "" : messages["invalid-phone"])}
+        onChange={(event) => setPhone(event.target.value)}
+      />
+      {phoneError && <p id="divar-private-phone-error" className="owj-divar-connection__error" role="alert">{phoneError}</p>}
+      <div className="owj-divar-connection__form-actions">
+        <button type="submit" disabled={busy}>ارسال کد ورود</button>
+        <button type="button" disabled={busy} onClick={() => setMode(null)}>انصراف</button>
+      </div>
+    </form>}
+
+    {mode === "otp" && <form className="owj-divar-connection__form" onSubmit={submitCode} noValidate>
+      <label htmlFor="divar-private-code">کد تایید</label>
+      <input
+        ref={codeRef}
+        id="divar-private-code"
+        name="code"
+        type="text"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        maxLength={8}
+        value={code}
+        aria-invalid={Boolean(codeError)}
+        aria-describedby={codeError ? "divar-private-code-error" : undefined}
+        onBlur={() => setCodeError(/^\d{4,8}$/.test(code) ? "" : messages["invalid-code"])}
+        onChange={(event) => setCode(event.target.value)}
+      />
+      {codeError && <p id="divar-private-code-error" className="owj-divar-connection__error" role="alert">{codeError}</p>}
+      <div className="owj-divar-connection__form-actions">
+        <button type="submit" disabled={busy}>تایید کد</button>
+        <button type="button" disabled={busy} onClick={() => setMode("phone")}>تغییر شماره</button>
+      </div>
+    </form>}
+
+    {contactPhone && <p className="owj-divar-connection__contact">
+      شماره تماس: <a href={`tel:${contactPhone}`}>{persianDigits(contactPhone)}</a>
+    </p>}
+    <p role="status">{busy || contactBusy ? "در حال انجام درخواست…" : [messages[status], notice].filter(Boolean).join(" ")}</p>
   </section>;
 }
