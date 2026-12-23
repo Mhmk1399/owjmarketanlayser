@@ -26,7 +26,7 @@ const advertiserLabels = {
   unknown: "نامشخص",
 };
 
-import { amenityLabels } from "./listingLabels.js";
+import { amenityLabels, listingPriceRows } from "./listingLabels.js";
 
 const detailLabels = {
   deedType: "نوع سند",
@@ -842,6 +842,89 @@ const DETAIL_CSS = `
   font-weight: 800;
   text-decoration: none;
 }
+.owj-detail-page .saved-detail-main > .owj-assignment {
+  padding: 12px 16px;
+  margin: 0 0 14px;
+  background: ${T.surface};
+  border: 1px solid ${T.border};
+  border-radius: 16px;
+}
+.owj-detail-page .saved-detail-main > .listing-evidence { margin-bottom: 16px; }
+.owj-detail-page .saved-detail-price > :is(a, button) { margin-top: 0; }
+@media (max-width: 900px) {
+  .owj-detail-page .saved-detail-hero,
+  .owj-detail-page .saved-detail-grid,
+  .owj-detail-page .comparable-list,
+  .owj-detail-page .nearby-place-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .owj-detail-page .saved-detail-main { padding-block: 8px 24px; }
+  .owj-detail-page .saved-detail-breadcrumb { margin-bottom: 6px; }
+  .owj-detail-page .saved-detail-hero { padding: 16px; border-radius: 18px; margin-bottom: 14px; }
+  .owj-detail-page .saved-detail-hero::before { top: 16px; bottom: auto; height: 34px; }
+  .owj-detail-page .saved-detail-hero .catalog-tags { margin-bottom: 8px; gap: 5px; }
+  .owj-detail-page :is(.status-pill, .score-tag) { padding: 3px 8px; }
+  .owj-detail-page .saved-detail-hero h1 {
+    margin-bottom: 6px;
+    font-size: clamp(18px, 4vw, 24px);
+    line-height: 1.65;
+    word-break: normal;
+    text-wrap: pretty;
+  }
+  .owj-detail-page .saved-description__text { line-height: 1.9; }
+  .owj-detail-page .saved-detail-highlights {
+    margin-top: 10px;
+    padding-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .owj-detail-page .saved-detail-highlights > span {
+    display: grid;
+    justify-items: center;
+    justify-content: center;
+    padding: 7px 2px;
+    gap: 2px;
+    font-size: 11px;
+  }
+  .owj-detail-page .saved-detail-price {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+    gap: 6px 8px;
+    border-radius: 14px;
+    align-items: center;
+  }
+  .owj-detail-page .saved-detail-price > :is(span, strong, small, p),
+  .owj-detail-page .saved-detail-price:not(:has(button)) > a {
+    grid-column: 1 / -1;
+  }
+  .owj-detail-page .saved-detail-price > strong { font-size: 20px; line-height: 1.45; }
+  .owj-detail-page .saved-detail-price > small { padding-bottom: 8px; margin-bottom: 4px; }
+  .owj-detail-page .saved-detail-price > :is(a, button) {
+    height: 100%; min-height: 44px; padding: 6px; gap: 5px; font-size: 12px;
+  }
+  .owj-detail-page .saved-detail-price svg { flex: none; }
+  .owj-detail-page .saved-panel { padding: 15px; border-radius: 16px; }
+  .owj-detail-page :is(.saved-facts, .score-component-grid, .score-valuation-grid) {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 8px;
+  }
+  .owj-detail-page :is(.saved-facts, .score-component-grid, .score-valuation-grid) > div { padding: 10px; }
+  .owj-detail-page .saved-panel__head { flex-wrap: wrap; gap: 10px; }
+  .owj-detail-page .score-equation { flex-wrap: wrap; gap: 6px; padding: 10px; }
+  .owj-detail-page .saved-detail-main > .owj-assignment { padding: 10px 12px; }
+  .owj-detail-page .saved-detail-main > .owj-assignment > :is(button, a) { flex: 1 0 auto; }
+}
+@media (max-width: 480px) {
+  .owj-detail-page .comparable-list article { grid-template-columns: minmax(0,1fr); padding: 12px; }
+  .owj-detail-page .comparable-price { align-items: flex-start; }
+}
+@media (max-width: 360px) {
+  .owj-detail-page .saved-detail-hero, .owj-detail-page .saved-panel { padding: 12px; }
+  .owj-detail-page .saved-detail-price { grid-template-columns: minmax(0,1fr); }
+}
 `;
 
 function Fact({ label, value }) {
@@ -1080,6 +1163,7 @@ export default function SavedListingDetailPage({ token }) {
 
   const property = listing.property || {};
   const pricing = listing.pricing || {};
+  const [[primaryLabel, primaryPrice], [secondaryLabel, secondaryPrice]] = listingPriceRows(listing);
   const scoreFacts = scoreDetail?.listing?.scores;
   const scoreEvidence = scoreFacts
     ? describeListingEvidence(listing, {
@@ -1164,9 +1248,9 @@ export default function SavedListingDetailPage({ token }) {
           </div>
 
           <aside className="saved-detail-price">
-            <span>قیمت کل</span>
-            <strong>{formatMoney(pricing.price)}</strong>
-            <small>هر متر {formatMoney(pricing.pricePerMeter)}</small>
+            <span>{primaryLabel}</span>
+            <strong>{formatMoney(primaryPrice)}</strong>
+            <small>{secondaryLabel} {formatMoney(secondaryPrice)}</small>
             {canOperate && (
               <button type="button" onClick={refetch} disabled={refetching}>
                 <Icon name="refresh" size={16} />

@@ -1,6 +1,7 @@
 import { Icon, formatMoney, formatNumber } from "./shared.jsx";
 import { getComparablePrice, getListingHighlights } from "./decisionSummary.js";
 import { listingAvailabilityLabel } from "./ListingEvidence.jsx";
+import { listingPriceRows } from "./listingLabels.js";
 import "./ListingDecisionSummary.css";
 
 const dateFormat = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
@@ -45,14 +46,12 @@ export default function ListingDecisionSummary({
       </div>
 
       <dl className="listing-decision__facts">
-        <div>
-          <dt>قیمت کل</dt>
-          <dd>{formatMoney(listing.pricing?.price)}</dd>
-        </div>
-        <div>
-          <dt>قیمت هر متر</dt>
-          <dd>{formatMoney(listing.pricing?.pricePerMeter)}</dd>
-        </div>
+        {listingPriceRows(listing).map(([label, amount]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{formatMoney(amount)}</dd>
+          </div>
+        ))}
         <div>
           <dt>وضعیت آگهی</dt>
           <dd>{listingAvailabilityLabel(listing.listingEvidence)}</dd>

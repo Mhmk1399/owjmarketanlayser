@@ -489,8 +489,13 @@ const CATALOG_CSS = `
   .listings-page .catalog-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr));
+    grid-auto-rows: 1fr;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .listings-page .catalog-grid:has(.file-more[open]) {
+    grid-auto-rows: auto;
     align-items: start;
-    gap: 17px;
   }
   .listings-page .location-state {
     display: flex;

@@ -1,64 +1,225 @@
 .owj-divar-connection {
   display: grid;
-  gap: 8px;
-  padding: 16px;
-  margin-block: 16px;
-  border: 1px solid var(--owj-color-border, currentColor);
-  background: var(--surface);
-  border-radius: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--owj-space-4);
   direction: rtl;
+  margin-block: 1rem;
+  padding: 1.125rem 1.25rem;
+  border: 1px solid var(--owj-color-border);
+  border-radius: var(--owj-radius-panel);
+  background:
+    radial-gradient(ellipse 20rem 10rem at 100% 0%, rgb(102 48 141 / 6%), transparent),
+    radial-gradient(ellipse 22rem 10rem at 0% 100%, rgb(1 174 155 / 6%), transparent),
+    var(--surface);
+  box-shadow: var(--owj-shadow-panel);
 }
 
-.owj-divar-connection :is(h2, p) { margin: 0; }
-.owj-divar-connection h2 { font-size: 1rem; }
-.owj-divar-connection__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.owj-divar-connection__actions :is(a, button) {
+.owj-divar-connection__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--owj-space-3);
+}
+
+.owj-divar-connection__book {
+  width: 3.25rem;
+  height: 3.25rem;
+  flex: none;
+  padding: .375rem;
+  border-radius: 30%;
+  color: var(--owj-brand-primary);
+  background: linear-gradient(140deg, #f3edfb, #e6dcf3);
+  box-shadow: inset 0 0 0 1px rgb(102 48 141 / 7%);
+}
+
+.owj-divar-connection h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.0625rem;
+  font-weight: 800;
+}
+
+.owj-divar-connection__status {
+  display: flex;
+  align-items: baseline;
+  gap: .55rem;
+  margin: .25rem .25rem 0 0;
+  font-size: .875rem;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.owj-divar-connection__status::before {
+  content: "";
+  flex: none;
+  width: .45rem;
+  height: .45rem;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 11%, transparent);
+}
+
+.owj-divar-connection[data-status="connected"] .owj-divar-connection__status::before {
+  color: var(--green);
+}
+
+.owj-divar-connection:is([data-status="expired"], [data-status="temporary-failure"], [data-status="sign-in-required"]) .owj-divar-connection__status::before {
+  color: var(--orange);
+}
+
+.owj-divar-connection__actions,
+.owj-divar-connection__form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .625rem;
+}
+
+.owj-divar-connection__actions:empty { display: none; }
+.owj-divar-connection__actions { align-items: stretch; }
+
+.owj-divar-connection :is(button, .owj-divar-connection__revealed) {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 6px 12px;
-  border: 1px solid currentColor;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-underline-offset: 3px;
+  justify-content: center;
+  gap: .5rem;
+  min-height: var(--owj-touch-target);
+  padding: .625rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--owj-radius-control);
+  background: var(--owj-brand-primary);
+  color: white;
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1.5;
+  cursor: pointer;
 }
-.owj-divar-connection__actions button:disabled { opacity: .6; }
-.owj-divar-connection__actions button:not(:disabled) { cursor: pointer; }
-.owj-divar-connection__actions :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.owj-divar-connection__form {
-  display: grid;
-  gap: 8px;
-  max-width: 420px;
+
+.owj-divar-connection__actions svg {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
-.owj-divar-connection__form label { font-weight: 700; }
-.owj-divar-connection__form input {
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid currentColor;
-  border-radius: 8px;
+
+.owj-divar-connection :is(.owj-divar-btn-contact, .owj-divar-connection__revealed) {
+  background: linear-gradient(115deg, #05665f, #087e70);
+  box-shadow: 0 5px 12px -6px rgb(0 95 83 / 50%);
+}
+
+.owj-divar-connection__revealed span {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  padding-inline-end: .625rem;
+  border-inline-end: 1px solid rgb(255 255 255 / 35%);
+}
+
+.owj-divar-connection__revealed bdi {
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.owj-divar-connection .owj-divar-btn-disconnect,
+.owj-divar-connection__form-actions button[type="button"] {
+  padding-inline: .75rem;
+  color: var(--ink-soft);
+  border-color: var(--line-strong);
   background: var(--surface);
-  color: inherit;
-  font: inherit;
-  font-size: 16px;
+  font-weight: 600;
 }
-.owj-divar-connection__form input:focus-visible {
-  outline: 2px solid currentColor;
+
+.owj-divar-connection:has(form) .owj-divar-btn-connect {
+  background: #f1eaf7;
+  color: var(--owj-brand-primary);
+}
+
+.owj-divar-connection__form {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) auto;
+  align-items: center;
+  gap: .5rem .75rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.owj-divar-connection__form label {
+  grid-column: 1 / -1;
+  font-size: .875rem;
+  font-weight: 700;
+}
+
+.owj-divar-connection__form input {
+  width: 100%;
+  min-width: 0;
+  padding: .5rem .875rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--owj-radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 1rem;
+  letter-spacing: .075em;
+}
+
+.owj-divar-connection__form input[aria-invalid="true"] { border-color: var(--red); }
+.owj-divar-connection__form-actions { grid-area: 2 / 2; }
+.owj-divar-connection__error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--red);
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.owj-divar-connection :is(input, button, a):focus-visible {
+  outline: 2px solid var(--owj-brand-primary);
   outline-offset: 2px;
 }
-.owj-divar-connection__form input[aria-invalid="true"] { border-width: 2px; }
-.owj-divar-connection__form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.owj-divar-connection__form-actions button {
-  min-height: 44px;
-  padding: 6px 12px;
-  border: 1px solid currentColor;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+
+.owj-divar-connection button:disabled { opacity: .65; cursor: wait; }
+
+@media (hover: hover) {
+  .owj-divar-connection :is(button:enabled, a):hover { filter: brightness(.94); }
+  .owj-divar-connection .owj-divar-btn-disconnect:enabled:hover {
+    color: var(--red);
+    border-color: #efcdd2;
+    background: #fff6f7;
+    filter: none;
+  }
 }
-.owj-divar-connection__form-actions button:disabled { opacity: .6; }
-.owj-divar-connection__form-actions button:not(:disabled) { cursor: pointer; }
-.owj-divar-connection__error { color: inherit; font-weight: 700; }
-.owj-divar-connection__contact { font-weight: 700; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .owj-divar-connection :is(button, a) {
+    transition: filter var(--owj-motion-fast), color var(--owj-motion-fast), background-color var(--owj-motion-fast);
+  }
+}
+
+@media (max-width: 767px) {
+  .owj-divar-connection {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .875rem;
+    padding: .875rem;
+  }
+  .owj-divar-connection__book { width: 2.75rem; height: 2.75rem; }
+  .owj-divar-connection h2 { font-size: 1rem; }
+  .owj-divar-connection__actions,
+  .owj-divar-connection__form-actions { gap: .5rem; }
+  .owj-divar-connection :is(button, .owj-divar-connection__revealed) { padding-inline: .625rem; gap: .375rem; }
+  .owj-divar-connection__actions > :first-child,
+  .owj-divar-connection__form-actions > button[type="submit"] { flex-grow: 1; }
+  .owj-divar-connection__form { grid-template-columns: minmax(0, 1fr); }
+  .owj-divar-connection__form-actions { grid-area: auto; margin-block-start: .25rem; }
+}
+
+@media (max-width: 379px) {
+  .owj-divar-connection .owj-divar-btn-disconnect svg { display: none; }
+  .owj-divar-connection__revealed span { font-size: 0; gap: 0; padding-inline-end: .375rem; }
+  .owj-divar-connection__revealed bdi { font-size: 1rem; }
+}

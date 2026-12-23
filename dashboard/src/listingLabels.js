@@ -39,3 +39,10 @@ const categoryLabels = new Map([
 export function categoryLabel(value) {
   return categoryLabels.get(value) ?? value;
 }
+
+export function listingPriceRows({ pricing, subcategory }) {
+  const rental = Number.isFinite(pricing?.deposit) || Number.isFinite(pricing?.rent) || /rent/.test(subcategory || "");
+  return rental
+    ? [["ودیعه", pricing?.deposit], ["اجاره", pricing?.rent]]
+    : [["قیمت کل", pricing?.price], ["هر متر", pricing?.pricePerMeter]];
+}

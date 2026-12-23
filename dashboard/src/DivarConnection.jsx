@@ -244,16 +244,34 @@ export default function DivarConnection({ token, listingUrl }) {
     !["loading", "unavailable", "sign-in-required", "temporary-failure", "permission-denied"].includes(status);
 
   return (
-    <section className="owj-divar-connection" aria-label="تماس در دیوار">
-      <h2>اطلاعات تماس آگهی‌دهنده</h2>
-      <p>
-        {connected
-          ? "حساب دیوار متصل است. برای مشاهده شماره تماس، دکمه زیر را بزنید."
-          : "برای مشاهده مستقیم شماره تماس، ابتدا حساب دیوار خود را متصل کنید."}
-      </p>
+    <section className="owj-divar-connection" aria-label="تماس در دیوار" data-status={status}>
+      <div className="owj-divar-connection__summary">
+        <svg className="owj-divar-connection__book" viewBox="0 0 48 48" aria-hidden="true">
+          <rect x="11" y="6" width="28" height="36" rx="6" fill="currentColor" opacity=".14" transform="rotate(10 25 24)" />
+          <rect x="9" y="6" width="28" height="35" rx="6" fill="white" stroke="currentColor" strokeWidth="2" />
+          <path d="M6 15h6m-6 8h6m-6 8h6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="23.5" cy="18.5" r="4.5" fill="currentColor" />
+          <path d="M16 31a7.5 6 0 0 1 15 0Z" fill="currentColor" />
+          <circle cx="37" cy="34" r="10" fill="#087e70" stroke="white" strokeWidth="2" />
+          <path d="M33 29l2.4-.2 1.1 3-1.3 1.1a7 7 0 0 0 3 3l1.1-1.3 3 1.1-.2 2.4c-.1.6-.6.9-1.1.9a10 10 0 0 1-9-9q0-1 1-1" fill="white" />
+        </svg>
+        <div>
+          <h2>اطلاعات تماس آگهی‌دهنده</h2>
+          <p role="status" className="owj-divar-connection__status">
+            {busy || contactBusy
+              ? "در حال انجام درخواست…"
+              : [messages[status], notice].filter(Boolean).join(" ")}
+          </p>
+        </div>
+      </div>
 
       <div className="owj-divar-connection__actions">
-        {/* Case 1: Connected -> Show ONLY 'مشاهده شماره تماس' */}
+        {contactPhone && (
+          <a className="owj-divar-connection__revealed" href={`tel:${contactPhone}`}>
+            <span aria-hidden="true">{phoneIcon} تماس</span>
+            <bdi dir="ltr">{persianDigits(contactPhone)}</bdi>
+          </a>
+        )}
         {connected && !contactPhone && (
           <button
             type="button"
@@ -261,6 +279,7 @@ export default function DivarConnection({ token, listingUrl }) {
             disabled={busy || contactBusy}
             onClick={() => void viewContact()}
           >
+            {phoneIcon}
             {contactBusy ? "در حال دریافت شماره…" : "مشاهده شماره تماس"}
           </button>
         )}
@@ -273,6 +292,9 @@ export default function DivarConnection({ token, listingUrl }) {
             disabled={busy}
             onClick={() => setMode("phone")}
           >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19" />
+            </svg>
             اتصال حساب دیوار
           </button>
         )}
@@ -285,6 +307,9 @@ export default function DivarConnection({ token, listingUrl }) {
             disabled={busy}
             onClick={() => void disconnect()}
           >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h5m6-15 5 5-5 5M9 12h12" />
+            </svg>
             قطع اتصال
           </button>
         )}
@@ -372,20 +397,12 @@ export default function DivarConnection({ token, listingUrl }) {
           </div>
         </form>
       )}
-
-      {/* Revealed Phone Display */}
-      {contactPhone && (
-        <div className="owj-divar-connection__revealed">
-          <span>شماره آگهی‌دهنده:</span>
-          <a href={`tel:${contactPhone}`}>{persianDigits(contactPhone)}</a>
-        </div>
-      )}
-
-      <p role="status" className="owj-divar-connection__status">
-        {busy || contactBusy
-          ? "در حال انجام درخواست…"
-          : [messages[status], notice].filter(Boolean).join(" ")}
-      </p>
     </section>
   );
 }
+
+const phoneIcon = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M22 16.9v3a2 2 0 0 1-2.2 2A20 20 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.4 2.1l-1.3 1.2a16 16 0 0 0 6 6l1.2-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2Z" />
+  </svg>
+);
