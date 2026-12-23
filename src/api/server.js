@@ -23,6 +23,34 @@ import {
 } from "../security/divarPrivateContact.js";
 import { getDivarToken } from "../utils/divarUrl.js";
 
+// Only log known labels. Errors and provider responses may contain credentials.
+const contactReasons = new Set([
+  "DIVAR_LOGIN_REJECTED", "DIVAR_CAPTCHA_REQUIRED", "DIVAR_ACCESS_BLOCKED",
+  "DIVAR_REQUEST_FAILED", "DIVAR_RESPONSE_TOO_LARGE", "DIVAR_RESPONSE_INVALID",
+  "DIVAR_LOGIN_RESPONSE_INVALID", "DIVAR_PRIVATE_TOKEN_INVALID",
+  "INVALID_PHONE", "INVALID_LOGIN_INPUT", "INVALID_CONTACT_INPUT",
+]);
+const networkReasons = new Set([
+  "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT",
+  "EADDRNOTAVAIL", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
+  "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+function contactFailureReason(error) {
+  if (contactReasons.has(error.message)) return error.message;
+  const code = error.cause?.code ?? error.code;
+  if (networkReasons.has(code)) return code;
+  if (error.name === "TimeoutError") return "TIMEOUT";
+  if (error.name === "AbortError") return "ABORTED";
+  if (error.code === "invalid-origin") return "INVALID_ORIGIN";
+  if (error.status === 400) return "INVALID_JSON";
+  if (error.status === 413) return "REQUEST_TOO_LARGE";
+  if (error.name?.startsWith("Mongo")) return "DATABASE_ERROR";
+  if (error.message === "fetch failed") return "FETCH_FAILED";
+  return "UNEXPECTED_ERROR";
+}
+
 function sendJson(response, status, value, { maximumBytes = null } = {}) {
   const body = JSON.stringify(value, null, 2);
   if (maximumBytes && Buffer.byteLength(body) > maximumBytes) {
@@ -266,7 +294,28 @@ function dashboardRoute(pathname) {
 export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null, divarOptions, divarPrivateOptions }) {
   const identity = identityAdapter || createAnalyticsIdentityAdapter(config);
   const divar = createDivarConnection(config.divar, identity, divarOptions);
-  const divarPrivate = createDivarPrivateContact(config.divar, identity, divarPrivateOptions);
+  
+  const outboundIps = (process.env.OUTBOUND_IPS || "")
+  .split(",")
+  .map((ip) => ip.trim())
+  .filter(Boolean);
+
+let outboundIpIndex = 0;
+const outboundAgents = outboundIps.map((ip) => new Agent({ connect: { localAddress: ip } }));
+
+function rotatingDivarFetch(url, options = {}) {
+  if (outboundAgents.length === 0) {
+    return fetch(url, options);
+  }
+  const dispatcher = outboundAgents[outboundIpIndex % outboundAgents.length];
+  outboundIpIndex = (outboundIpIndex + 1) % outboundAgents.length;
+  return fetch(url, { ...options, dispatcher });
+}
+
+const divarPrivate = createDivarPrivateContact(config.divar, identity, {
+  fetchImpl: rotatingDivarFetch,
+  ...divarPrivateOptions,
+});
   const scenarioModel = store.scoringScenarioModel;
   let recommendationAnalysisCache = { key: null, value: new Map() };
   let activeBuyerSearches = 0;
@@ -379,6 +428,7 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         DIVAR_PRIVATE_LOOKUP_PATH,
       ].includes(originalPath);
       if (privateContactRoute) {
+        response.setHeader("X-Request-ID", requestId);
         response.setHeader("Referrer-Policy", "no-referrer");
         const allowedMethods = originalPath === DIVAR_PRIVATE_CONTACT_PATH
           ? ["GET", "DELETE"] : ["POST"];
@@ -442,6 +492,11 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
           return sendJson(response, 429, { error: "divar-contact-rate-limited" });
         }
         const result = await divarPrivate.lookup(session, listingToken);
+        if (result && !result.phone) {
+          logger.info("divar.private-contact.empty", "No usable contact number returned", {
+            requestId, path: originalPath, reason: "NO_CONTACT_NUMBER",
+          });
+        }
         return result ? sendJson(response, 200, result)
           : sendJson(response, 401, { error: "private-contact-not-connected" });
       }
@@ -1406,7 +1461,10 @@ export function createAnalyticsServer({ config, store, analytics, crawler, logge
         DIVAR_PRIVATE_LOOKUP_PATH,
       ].includes(originalPath);
       if (privateContactFailure) {
-        logger.warn("divar.private-contact.failed", "Private Divar contact request failed", { requestId });
+        logger.warn("divar.private-contact.failed", "Private Divar contact request failed", {
+          requestId, path: originalPath, reason: contactFailureReason(error),
+          upstreamStatus: Number.isInteger(error.upstreamStatus) ? error.upstreamStatus : null,
+        });
         if (error.code === "invalid-origin") return sendJson(response, 403, { error: "invalid-origin" });
         if (error.status === 400) return sendJson(response, 400, { error: "invalid-json" });
         if (error.status === 413) return sendJson(response, 413, { error: "request-too-large" });

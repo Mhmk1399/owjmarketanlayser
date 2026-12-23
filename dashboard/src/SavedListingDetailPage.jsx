@@ -16,15 +16,18 @@ import ListingImageGallery from "./ListingImageGallery.jsx";
 import ListingDecisionSummary from "./ListingDecisionSummary.jsx";
 import ListingEvidence from "./ListingEvidence.jsx";
 import DivarConnection from "./DivarConnection.jsx";
-import { canonicalizeDivarUrl, getDivarToken } from "../../src/utils/divarUrl.js";
+import { canonicalizeDivarUrl } from "../../src/utils/divarUrl.js";
 import { describeListingEvidence } from "../../src/api/listingEvidence.js";
 import { scoreExplanation } from "./scoreExplanation.js";
+
 const advertiserLabels = {
   personal: "فایل شخصی",
   "real-estate-business": "مشاور املاک",
   unknown: "نامشخص",
 };
+
 import { amenityLabels } from "./listingLabels.js";
+
 const detailLabels = {
   deedType: "نوع سند",
   buildingDirection: "جهت ساختمان",
@@ -34,13 +37,14 @@ const detailLabels = {
   heating: "گرمایش",
   cooling: "سرمایش",
 };
+
 const scoreBandLabels = {
   "strong-value": "فرصت خرید بسیار خوب",
   promising: "ارزش بررسی دارد",
   fair: "قیمت نسبتاً منصفانه",
   "weak-value": "ارزش خرید پایین",
 };
-/** Only translate digits in rendered text, never mutate API data or URL IDs. */
+
 function persianText(value) {
   if (value === null || value === undefined) return value;
   if (typeof value !== "string" && typeof value !== "number") return value;
@@ -51,7 +55,6 @@ function persianText(value) {
   });
 }
 
-/** Localize ISO publication timestamps only; keep relative server text intact. */
 const publicationDate = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
   dateStyle: "medium",
   timeZone: "Asia/Tehran",
@@ -61,10 +64,12 @@ const publicationDateTime = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
   timeStyle: "short",
   timeZone: "Asia/Tehran",
 });
+
 function displayPublication(publication, firstSeenAt) {
   const value = publication?.at || publication?.text || firstSeenAt;
-  const firstSeenFallback = publication?.source === "first-seen-fallback"
-    || (!publication?.at && !publication?.text && firstSeenAt);
+  const firstSeenFallback =
+    publication?.source === "first-seen-fallback" ||
+    (!publication?.at && !publication?.text && firstSeenAt);
   if (!value) return "زمان ثبت در منبع درج نشده است";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T|\s|$)/.test(value)) {
     const parsed = new Date(value);
@@ -87,15 +92,11 @@ function nearbyTravel(place) {
     : null;
   return {
     distance: `${formatNumber(distance)} متر`,
-    duration:
-      duration === null ? null : `${formatNumber(duration)} دقیقه پیاده`,
+    duration: duration === null ? null : `${formatNumber(duration)} دقیقه پیاده`,
   };
 }
 
-/* Presentation-only, component-scoped styles; no external CSS file. */
 const DETAIL_CSS = `
-/* All presentation rules are intentionally embedded in SavedListingDetailPage.jsx.
-   They are scoped to .owj-detail-page to avoid affecting other OWJ screens. */
 .owj-detail-page {
   min-height: 100svh;
   min-width: 0;
@@ -841,66 +842,6 @@ const DETAIL_CSS = `
   font-weight: 800;
   text-decoration: none;
 }
-@media (max-width: 1020px) {
-  .owj-detail-page .saved-detail-hero { grid-template-columns: minmax(0, 1fr); }
-  .owj-detail-page .saved-detail-price { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
-  .owj-detail-page .saved-detail-price > span,
-  .owj-detail-page .saved-detail-price > strong,
-  .owj-detail-page .saved-detail-price > small,
-  .owj-detail-page .saved-refetch-status { grid-column: 1 / -1; }
-  .owj-detail-page .saved-detail-price > small { margin: -2px 0 6px; padding-bottom: 13px; }
-  .owj-detail-page .score-component-grid,
-  .owj-detail-page .score-valuation-grid,
-  .owj-detail-page .saved-facts { grid-template-columns: repeat(3, minmax(0,1fr)); }
-}
-@media (max-width: 767px) {
-  .owj-detail-page .saved-detail-main { padding: 15px 15px 64px; }
-  .owj-detail-page .saved-detail-breadcrumb { margin-bottom: 12px; }
-  .owj-detail-page .saved-detail-hero { padding: 22px; border-radius: 20px; gap: 22px; }
-  .owj-detail-page .saved-detail-hero h1 { font-size: 25px; }
-  .owj-detail-page .saved-detail-price { padding: 19px; }
-  .owj-detail-page .saved-detail-grid { grid-template-columns: 1fr; gap: 14px; }
-  .owj-detail-page .saved-panel--wide,
-  .owj-detail-page .saved-panel--map { grid-column: auto; }
-  .owj-detail-page .saved-panel { padding: 20px; border-radius: 19px; scroll-margin-top: 120px; }
-  .owj-detail-page .score-component-grid,
-  .owj-detail-page .score-valuation-grid,
-  .owj-detail-page .saved-facts { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .owj-detail-page .comparable-list,
-  .owj-detail-page .nearby-place-list { grid-template-columns: 1fr; }
-  .owj-detail-page .saved-panel--map .saved-panel__head { align-items: stretch; flex-direction: column; }
-  .owj-detail-page .nearby-refresh { width: 100%; }
-}
-@media (max-width: 420px) {
-  .owj-detail-page .saved-detail-main { padding: 11px 12px 54px; }
-  .owj-detail-page .saved-detail-hero { padding: 19px 17px; border-radius: 18px; }
-  .owj-detail-page .saved-detail-hero h1 { font-size: 23px; }
-  .owj-detail-page .saved-detail-highlights { gap: 7px; }
-  .owj-detail-page .saved-detail-highlights > span { padding: 8px 10px; font-size: 11px; }
-  .owj-detail-page .saved-detail-price { display: flex; padding: 17px; gap: 9px; }
-  .owj-detail-page .saved-detail-price > small { margin-bottom: 5px; }
-  .owj-detail-page .saved-panel { padding: 17px 15px; }
-  .owj-detail-page .saved-panel__head { gap: 13px; }
-  .owj-detail-page .score-final { min-width: 98px; padding: 9px; font-size: 28px; }
-  .owj-detail-page .score-final small { font-size: 9px; }
-  .owj-detail-page .score-component-grid > div,
-  .owj-detail-page .score-valuation-grid > div,
-  .owj-detail-page .saved-facts > div { padding: 13px 10px; }
-  .owj-detail-page .saved-facts dd,
-  .owj-detail-page .score-component-grid dd,
-  .owj-detail-page .score-valuation-grid dd { font-size: 14px; }
-  .owj-detail-page .comparable-list article { padding: 14px; gap: 9px; }
-  .owj-detail-page .nearby-place-list article { padding: 11px; gap: 8px; }
-  .owj-detail-page .nearby-place-list article b { white-space: normal; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .owj-detail-page *, .owj-detail-page *::before, .owj-detail-page *::after {
-    animation-duration: .01ms !important;
-    transition-duration: .01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
 `;
 
 function Fact({ label, value }) {
@@ -911,6 +852,7 @@ function Fact({ label, value }) {
     </div>
   );
 }
+
 function ListingDescription({ description }) {
   const textRef = useRef(null);
   const [expanded, setExpanded] = useState(false);
@@ -972,9 +914,12 @@ function ListingDescription({ description }) {
     </div>
   );
 }
+
 export default function SavedListingDetailPage({ token }) {
   const { catalogOnly, session } = useAnalyticsSession();
-  const canOperate = session?.scopes?.some(scope => ["analytics:operate", "analytics:admin"].includes(scope));
+  const canOperate = session?.scopes?.some((scope) =>
+    ["analytics:operate", "analytics:admin"].includes(scope),
+  );
   injectGlobalCSS();
   const [listing, setListing] = useState(null);
   const [error, setError] = useState(null);
@@ -984,8 +929,13 @@ export default function SavedListingDetailPage({ token }) {
   const [scoreDetail, setScoreDetail] = useState(null);
   const [scenarioScores, setScenarioScores] = useState([]);
   const [scoreLoading, setScoreLoading] = useState(true);
+
   const comparables = scoreDetail?.listing?.evidence?.comparables || [];
-  const assignments = useListingAssignments([token, ...comparables.map(item => item.token)]);
+  const assignments = useListingAssignments([
+    token,
+    ...comparables.map((item) => item.token),
+  ]);
+
   useEffect(() => {
     const controller = new AbortController();
     fetch(`/listings/${encodeURIComponent(token)}`, {
@@ -1009,6 +959,7 @@ export default function SavedListingDetailPage({ token }) {
       });
     return () => controller.abort();
   }, [token]);
+
   useEffect(() => {
     const controller = new AbortController();
     setScoreLoading(true);
@@ -1016,9 +967,11 @@ export default function SavedListingDetailPage({ token }) {
       fetch(`/score-details/${encodeURIComponent(token)}`, {
         signal: controller.signal,
       }).then((response) => (response.ok ? response.json() : null)),
-      catalogOnly ? { scores: [] } : fetch(`/listings/${encodeURIComponent(token)}/scenario-scores`, {
-        signal: controller.signal,
-      }).then((response) => (response.ok ? response.json() : { scores: [] })),
+      catalogOnly
+        ? { scores: [] }
+        : fetch(`/listings/${encodeURIComponent(token)}/scenario-scores`, {
+            signal: controller.signal,
+          }).then((response) => (response.ok ? response.json() : { scores: [] })),
     ])
       .then(([detail, scenarios]) => {
         setScoreDetail(detail);
@@ -1032,6 +985,7 @@ export default function SavedListingDetailPage({ token }) {
       });
     return () => controller.abort();
   }, [token, catalogOnly]);
+
   const refetch = async () => {
     setRefetching(true);
     setRefetchStatus("");
@@ -1055,6 +1009,7 @@ export default function SavedListingDetailPage({ token }) {
       setRefetching(false);
     }
   };
+
   const refreshPlaces = async () => {
     setPlacesLoading(true);
     setRefetchStatus("");
@@ -1076,6 +1031,7 @@ export default function SavedListingDetailPage({ token }) {
       setPlacesLoading(false);
     }
   };
+
   if (!listing && !error)
     return (
       <div className="owj-detail-page" dir="rtl">
@@ -1098,6 +1054,7 @@ export default function SavedListingDetailPage({ token }) {
         </main>
       </div>
     );
+
   if (error)
     return (
       <div className="owj-detail-page" dir="rtl">
@@ -1120,14 +1077,28 @@ export default function SavedListingDetailPage({ token }) {
         </main>
       </div>
     );
+
   const property = listing.property || {};
   const pricing = listing.pricing || {};
   const scoreFacts = scoreDetail?.listing?.scores;
-  const scoreEvidence = scoreFacts ? describeListingEvidence(listing, {
-    recommendation: scoreFacts.recommendation, confidence: scoreFacts.confidence, generatedAt: scoreDetail.generatedAt,
-  }).score : listing.listingEvidence?.score;
-  const scored = scoreFacts && ["available", "stale"].includes(scoreEvidence?.status) ? scoreDetail.listing : null;
+  const scoreEvidence = scoreFacts
+    ? describeListingEvidence(listing, {
+        recommendation: scoreFacts.recommendation,
+        confidence: scoreFacts.confidence,
+        generatedAt: scoreDetail.generatedAt,
+      }).score
+    : listing.listingEvidence?.score;
+  const scored =
+    scoreFacts && ["available", "stale"].includes(scoreEvidence?.status)
+      ? scoreDetail.listing
+      : null;
   const formula = scored?.formula;
+
+  // Always resolve a clean, guaranteed Divar URL
+  const divarUrl = listing.url
+    ? canonicalizeDivarUrl(listing.url)
+    : `https://divar.ir/v/${token}`;
+
   return (
     <div className="owj-detail-page" dir="rtl">
       <style>{DETAIL_CSS}</style>
@@ -1138,6 +1109,7 @@ export default function SavedListingDetailPage({ token }) {
           <span aria-hidden="true">‹</span>
           <span>{persianText(listing.neighborhood || listing.token)}</span>
         </nav>
+
         <header className="saved-detail-hero">
           <div>
             <div className="catalog-tags">
@@ -1159,14 +1131,15 @@ export default function SavedListingDetailPage({ token }) {
                   {scoreEvidence.status === "stale" ? " · تحلیل قدیمی" : ""}
                 </span>
               )}
-              {scored && scenarioScores.map((item) => (
-                <span
-                  className="score-tag score-tag--scenario"
-                  key={item.scenarioId}
-                >
-                  {persianText(item.name)}: {formatNumber(item.recommendation)}
-                </span>
-              ))}
+              {scored &&
+                scenarioScores.map((item) => (
+                  <span
+                    className="score-tag score-tag--scenario"
+                    key={item.scenarioId}
+                  >
+                    {persianText(item.name)}: {formatNumber(item.recommendation)}
+                  </span>
+                ))}
             </div>
             <h1>{persianText(listing.title)}</h1>
             <ListingDescription
@@ -1189,34 +1162,67 @@ export default function SavedListingDetailPage({ token }) {
               </span>
             </div>
           </div>
+
           <aside className="saved-detail-price">
             <span>قیمت کل</span>
             <strong>{formatMoney(pricing.price)}</strong>
             <small>هر متر {formatMoney(pricing.pricePerMeter)}</small>
-            {canOperate && <button type="button" onClick={refetch} disabled={refetching}>
-              <Icon name="refresh" size={16} />
-              {refetching ? "در حال دریافت…" : "دریافت دوباره جزئیات"}
-            </button>}
-            {getDivarToken(listing.url) !== token && listing.url && <a href={listing.url} target="_blank" rel="noreferrer">
-              مشاهده آگهی <Icon name="external" size={16} />
-            </a>}
+            {canOperate && (
+              <button type="button" onClick={refetch} disabled={refetching}>
+                <Icon name="refresh" size={16} />
+                {refetching ? "در حال دریافت…" : "دریافت دوباره جزئیات"}
+              </button>
+            )}
+            <a href={divarUrl} target="_blank" rel="noreferrer">
+              مشاهده در دیوار <Icon name="external" size={16} />
+            </a>
             <p className="saved-refetch-status" aria-live="polite">
               {persianText(refetchStatus)}
             </p>
           </aside>
         </header>
-        {getDivarToken(listing.url) === token && <DivarConnection key={`${session?.subject}:${token}`}
-          token={token} listingUrl={canonicalizeDivarUrl(listing.url)} />}
-        <ListingAssignment token={token} assignments={assignments} removed={listing.lifecycle?.status === "removed"} />
+
+        {/* The Divar Connection and Contact Section is unconditionally mounted here */}
+        <DivarConnection
+          key={`${session?.subject || "anonymous"}:${token}`}
+          token={token}
+          listingUrl={divarUrl}
+        />
+
+        <ListingAssignment
+          token={token}
+          assignments={assignments}
+          removed={listing.lifecycle?.status === "removed"}
+        />
         <ListingEvidence evidence={listing.listingEvidence} />
-        {!scoreLoading && !scored && <p role="status">{scoreEvidence?.status === "insufficient-data" ? "داده کافی برای محاسبه امتیاز این فایل وجود ندارد." : scoreEvidence?.status === "not-scored" ? "هنوز برای این فایل امتیازی تولید نشده است." : "اطلاعات امتیاز فعلاً در دسترس نیست."}</p>}
-        {scored && scoreEvidence.status === "stale" && <p role="status">این امتیاز مربوط به تحلیل قدیمی است یا اطلاعات فایل پس از تحلیل تغییر کرده؛ پیش از تصمیم‌گیری دوباره بررسی کنید.</p>}
-        <ListingDecisionSummary listing={listing} scoreDetail={scored ? scoreDetail : null} scoreLoading={scoreLoading} />
+
+        {!scoreLoading && !scored && (
+          <p role="status">
+            {scoreEvidence?.status === "insufficient-data"
+              ? "داده کافی برای محاسبه امتیاز این فایل وجود ندارد."
+              : scoreEvidence?.status === "not-scored"
+              ? "هنوز برای این فایل امتیازی تولید نشده است."
+              : "اطلاعات امتیاز فعلاً در دسترس نیست."}
+          </p>
+        )}
+        {scored && scoreEvidence.status === "stale" && (
+          <p role="status">
+            این امتیاز مربوط به تحلیل قدیمی است یا اطلاعات فایل پس از تحلیل
+            تغییر کرده؛ پیش از تصمیم‌گیری دوباره بررسی کنید.
+          </p>
+        )}
+
+        <ListingDecisionSummary
+          listing={listing}
+          scoreDetail={scored ? scoreDetail : null}
+          scoreLoading={scoreLoading}
+        />
         <ListingImageGallery
           key={listing.token}
           images={listing.images}
           title={listing.title}
         />
+
         <nav
           className="saved-detail-jumps"
           aria-label="دسترسی سریع به بخش‌های آگهی"
@@ -1228,6 +1234,7 @@ export default function SavedListingDetailPage({ token }) {
           {scored && <a href="#owj-score">تحلیل امتیاز</a>}
           {scored && <a href="#owj-comparables">خانه‌های مشابه</a>}
         </nav>
+
         <div className="saved-detail-grid">
           {scored && (
             <section
@@ -1281,17 +1288,24 @@ export default function SavedListingDetailPage({ token }) {
                   value={formatNumber(scored.scores.dataQuality)}
                 />
               </div>
-              {Number.isFinite(formula?.appliedConfidenceGate) && Number.isFinite(formula?.appliedRiskGate) && (
-                <div className="score-equation" dir="ltr">
-                  <span>{formatNumber(scored.scores.dealValue)}</span>
-                  <b>×</b>
-                  <span>{persianText(formula.appliedConfidenceGate.toFixed(3))}</span>
-                  <b>×</b>
-                  <span>{persianText(formula.appliedRiskGate.toFixed(3))}</span>
-                  <b>=</b>
-                  <strong>{formatNumber(scored.scores.recommendation)}</strong>
-                </div>
-              )}
+              {Number.isFinite(formula?.appliedConfidenceGate) &&
+                Number.isFinite(formula?.appliedRiskGate) && (
+                  <div className="score-equation" dir="ltr">
+                    <span>{formatNumber(scored.scores.dealValue)}</span>
+                    <b>×</b>
+                    <span>
+                      {persianText(formula.appliedConfidenceGate.toFixed(3))}
+                    </span>
+                    <b>×</b>
+                    <span>
+                      {persianText(formula.appliedRiskGate.toFixed(3))}
+                    </span>
+                    <b>=</b>
+                    <strong>
+                      {formatNumber(scored.scores.recommendation)}
+                    </strong>
+                  </div>
+                )}
               <div className="score-valuation-grid">
                 <Fact
                   label="قیمت برآوردی"
@@ -1319,6 +1333,7 @@ export default function SavedListingDetailPage({ token }) {
               )}
             </section>
           )}
+
           {scored && !comparables.length && (
             <section
               id="owj-comparables"
@@ -1328,6 +1343,7 @@ export default function SavedListingDetailPage({ token }) {
               <p>برای این آگهی مقایسه مشابه کافی در خروجی فعلی وجود ندارد.</p>
             </section>
           )}
+
           {!!comparables.length && (
             <section
               id="owj-comparables"
@@ -1356,33 +1372,41 @@ export default function SavedListingDetailPage({ token }) {
                         {formatNumber(item.distanceMeters)} متر
                       </small>
                     </div>
-                    <b className="comparable-similarity">شباهت {formatNumber(item.similarity)}٪</b>
+                    <b className="comparable-similarity">
+                      شباهت {formatNumber(item.similarity)}٪
+                    </b>
                     <div className="comparable-price">
                       <strong>{formatMoney(item.askingPrice)}</strong>
                       <small>
                         هر متر {formatMoney(item.askingPricePerMeter)}
                       </small>
                     </div>
-                    <ListingAssignment token={item.token} assignments={assignments} />
+                    <ListingAssignment
+                      token={item.token}
+                      assignments={assignments}
+                    />
                   </article>
                 ))}
               </div>
             </section>
           )}
+
           <section id="owj-map" className="saved-panel saved-panel--map">
             <div className="saved-panel__head">
               <div>
                 <h2>موقعیت و حمل‌ونقل عمومی</h2>
                 <p>مختصات عمومی آگهی ممکن است تقریبی باشد.</p>
               </div>
-              {canOperate && <button
-                className="nearby-refresh"
-                type="button"
-                onClick={refreshPlaces}
-                disabled={placesLoading}
-              >
-                {placesLoading ? "در حال جستجو…" : "به‌روزرسانی مکان‌های اطراف"}
-              </button>}
+              {canOperate && (
+                <button
+                  className="nearby-refresh"
+                  type="button"
+                  onClick={refreshPlaces}
+                  disabled={placesLoading}
+                >
+                  {placesLoading ? "در حال جستجو…" : "به‌روزرسانی مکان‌های اطراف"}
+                </button>
+              )}
             </div>
             <NeshanListingMap
               coordinates={listing.coordinates}
@@ -1421,6 +1445,7 @@ export default function SavedListingDetailPage({ token }) {
               )}
             </div>
           </section>
+
           <section id="owj-specs" className="saved-panel saved-panel--wide">
             <h2>مشخصات ملک</h2>
             <dl className="saved-facts">
@@ -1457,6 +1482,7 @@ export default function SavedListingDetailPage({ token }) {
               )}
             </dl>
           </section>
+
           <section id="owj-pricing" className="saved-panel saved-panel--facts">
             <h2>قیمت‌گذاری</h2>
             <dl className="saved-stack">
@@ -1469,6 +1495,7 @@ export default function SavedListingDetailPage({ token }) {
               <Fact label="اجاره" value={formatMoney(pricing.rent)} />
             </dl>
           </section>
+
           <section className="saved-panel">
             <h2>نوع آگهی‌دهنده</h2>
             <strong className="saved-advertiser">
@@ -1482,24 +1509,28 @@ export default function SavedListingDetailPage({ token }) {
               تماسی در این طبقه‌بندی ذخیره نمی‌شود.
             </p>
           </section>
+
           <section id="owj-amenities" className="saved-panel saved-panel--wide">
             <h2>امکانات</h2>
             <div className="saved-amenities">
               {Object.entries(listing.amenities || {}).map(([key, value]) => (
                 <span
-                  className={`saved-amenity saved-amenity--${value === true ? "yes" : value === false ? "no" : "unknown"}`}
+                  className={`saved-amenity saved-amenity--${
+                    value === true ? "yes" : value === false ? "no" : "unknown"
+                  }`}
                   key={key}
                 >
                   {persianText(amenityLabels[key] || key)}:{" "}
                   {value === true
                     ? "دارد"
                     : value === false
-                      ? "ندارد"
-                      : "نامشخص"}
+                    ? "ندارد"
+                    : "نامشخص"}
                 </span>
               ))}
             </div>
           </section>
+
           <section className="saved-panel saved-panel--facts">
             <h2>مکان و منبع</h2>
             <dl className="saved-stack">
@@ -1509,6 +1540,7 @@ export default function SavedListingDetailPage({ token }) {
               <Fact label="منبع استخراج" value={listing.extraction?.source} />
             </dl>
           </section>
+
           <section className="saved-panel">
             <h2>پوشش استخراج</h2>
             <div className="coverage-meter">
@@ -1526,6 +1558,7 @@ export default function SavedListingDetailPage({ token }) {
               فیلد کلیدی موجود است.
             </p>
           </section>
+
           {!!listing.attributes?.length && (
             <section className="saved-panel saved-panel--wide">
               <h2>ویژگی‌های ساختاریافته</h2>

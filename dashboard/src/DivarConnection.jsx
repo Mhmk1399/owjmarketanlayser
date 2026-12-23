@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import "./DivarConnection.css";
 
-// Use environment variable if available, otherwise default to relative path
-const API_BASE = (typeof process !== "undefined" && process.env?.REACT_APP_DIVAR_SERVICE_URL) 
-  || (typeof import.meta !== "undefined" && import.meta.env?.VITE_DIVAR_SERVICE_URL)
-  || "";
-
-const endpoint = `${API_BASE}/divar/v1/private-contact`;
-
+const endpoint = "/divar/v1/private-contact";
 const endpoints = {
   status: endpoint,
   login: `${endpoint}/login`,
@@ -22,7 +16,7 @@ const messages = {
   disconnected: "حساب دیوار متصل نیست.",
   connected: "حساب دیوار متصل است.",
   expired: "اتصال حساب دیوار منقضی شده است. دوباره حساب را متصل کنید.",
-  "sign-in-required": "نشست اوج ملک منقضی شده است. برای ورود دوباره همین صفحه را بازخوانی کنید.",
+  "sign-in-required": "نشست منقضی شده است. صفحه را بازخوانی کنید.",
   "permission-denied": "مجوز استفاده از تماس دیوار تأیید نشد.",
   "temporary-failure": "بررسی یا تغییر اتصال دیوار ممکن نشد. دوباره تلاش کنید.",
   "captcha-required": "دیوار درخواست تأیید امنیتی دارد. بعد از تکمیل آن دوباره تلاش کنید.",
@@ -51,23 +45,24 @@ function errorStatus(status, code) {
   return "temporary-failure";
 }
 
-// Convert Persian/Arabic digits to English digits
 function toEnglishDigits(str) {
   if (!str) return "";
-  return str
+  return String(str)
     .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
     .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 }
 
 function persianDigits(value) {
-  return String(value).replace(/[0-9]/g, (digit) => String.fromCharCode(0x06f0 + Number(digit)));
+  return String(value).replace(/[0-9]/g, (digit) =>
+    String.fromCharCode(0x06f0 + Number(digit)),
+  );
 }
 
 async function privateContactRequest(route, method, body = null, signal) {
   const response = await fetch(route, {
     method,
     signal,
-    credentials: "include", // 'include' allows cookies even across ports (e.g. 3000 to 4000)
+    credentials: "same-origin",
     cache: "no-store",
     headers: {
       accept: "application/json",
@@ -118,7 +113,10 @@ export default function DivarConnection({ token, listingUrl }) {
     if (connection.status !== "connected") return;
     const ms = Date.parse(connection.expiresAt) - Date.now();
     if (!Number.isFinite(ms)) return;
-    const timeout = window.setTimeout(() => setConnection({ status: "expired" }), Math.max(0, ms));
+    const timeout = window.setTimeout(
+      () => setConnection({ status: "expired" }),
+      Math.max(0, ms),
+    );
     return () => window.clearTimeout(timeout);
   }, [connection]);
 
@@ -134,19 +132,21 @@ export default function DivarConnection({ token, listingUrl }) {
   async function submitPhone(event) {
     event.preventDefault();
     const cleanPhone = toEnglishDigits(phone.trim());
-
     if (!/^09\d{9}$/.test(cleanPhone)) {
       setPhoneError(messages["invalid-phone"]);
       phoneRef.current?.focus();
       return;
     }
-
     setPhoneError("");
     setBusy(true);
     setNotice("");
-
     try {
-      const result = await privateContactRequest(endpoints.login, "POST", { phone: cleanPhone }, null);
+      const result = await privateContactRequest(
+        endpoints.login,
+        "POST",
+        { phone: cleanPhone },
+        null,
+      );
       if (result.status === "verification-required") {
         setMode("otp");
         setCode("");
@@ -165,27 +165,21 @@ export default function DivarConnection({ token, listingUrl }) {
   async function submitCode(event) {
     event.preventDefault();
     const cleanCode = toEnglishDigits(code.trim());
-    const cleanPhone = toEnglishDigits(phone.trim());
-
     if (!/^\d{4,8}$/.test(cleanCode)) {
       setCodeError(messages["invalid-code"]);
       codeRef.current?.focus();
       return;
     }
-
     setCodeError("");
     setBusy(true);
     setNotice("");
-
     try {
-      // NOTE: Send both phone and code so the backend knows who is verifying
       const result = await privateContactRequest(
-        endpoints.verify, 
-        "POST", 
-        { phone: cleanPhone, code: cleanCode }, 
-        null
+        endpoints.verify,
+        "POST",
+        { code: cleanCode },
+        null,
       );
-
       if (result.status === "connected") {
         setConnection(result);
         setMode(null);
@@ -224,7 +218,12 @@ export default function DivarConnection({ token, listingUrl }) {
     setContactBusy(true);
     setNotice("");
     try {
-      const result = await privateContactRequest(endpoints.contact, "POST", { listingToken: token }, null);
+      const result = await privateContactRequest(
+        endpoints.contact,
+        "POST",
+        { listingToken: token },
+        null,
+      );
       if (typeof result.phone === "string" && /^09\d{9}$/.test(result.phone)) {
         setContactPhone(result.phone);
       } else {
@@ -237,49 +236,65 @@ export default function DivarConnection({ token, listingUrl }) {
     }
   }
 
-  function startConnection() {
-    setNotice("");
-    setPhoneError("");
-    setCodeError("");
-    setMode("phone");
-  }
-
   const { status } = connection;
   const connected = status === "connected";
-  const canConnect = !["loading", "unavailable", "sign-in-required", "temporary-failure", "permission-denied"].includes(status);
+  // Only allow connect button if user is NOT yet connected
+  const canConnect =
+    !connected &&
+    !["loading", "unavailable", "sign-in-required", "temporary-failure", "permission-denied"].includes(status);
 
   return (
     <section className="owj-divar-connection" aria-label="تماس در دیوار">
-      <h2>تماس در دیوار</h2>
-      <p>شمارهٔ آگهی‌دهنده را پس از اتصال حساب دیوار مشاهده کنید.</p>
-      
+      <h2>اطلاعات تماس آگهی‌دهنده</h2>
+      <p>
+        {connected
+          ? "حساب دیوار متصل است. برای مشاهده شماره تماس، دکمه زیر را بزنید."
+          : "برای مشاهده مستقیم شماره تماس، ابتدا حساب دیوار خود را متصل کنید."}
+      </p>
+
       <div className="owj-divar-connection__actions">
-        <a href={listingUrl} target="_blank" rel="noreferrer">باز کردن آگهی در دیوار</a>
-        
-        {connected && (
-          <button type="button" disabled={busy || contactBusy} onClick={() => void viewContact()}>
-            مشاهده شماره تماس
+        {/* Case 1: Connected -> Show ONLY 'مشاهده شماره تماس' */}
+        {connected && !contactPhone && (
+          <button
+            type="button"
+            className="owj-divar-btn-contact"
+            disabled={busy || contactBusy}
+            onClick={() => void viewContact()}
+          >
+            {contactBusy ? "در حال دریافت شماره…" : "مشاهده شماره تماس"}
           </button>
         )}
-        
+
+        {/* Case 2: Not Connected -> Show ONLY 'اتصال حساب دیوار' */}
         {canConnect && (
-          <button type="button" disabled={busy} onClick={startConnection}>
-            {connected || status === "expired" ? "اتصال دوباره به دیوار" : "اتصال حساب دیوار"}
+          <button
+            type="button"
+            className="owj-divar-btn-connect"
+            disabled={busy}
+            onClick={() => setMode("phone")}
+          >
+            اتصال حساب دیوار
           </button>
         )}
-        
+
+        {/* Disconnect button only shown if expired or connected */}
         {(connected || status === "expired") && (
-          <button type="button" disabled={busy} onClick={() => void disconnect()}>
+          <button
+            type="button"
+            className="owj-divar-btn-disconnect"
+            disabled={busy}
+            onClick={() => void disconnect()}
+          >
             قطع اتصال
           </button>
         )}
-        
+
         {status === "sign-in-required" && (
           <button type="button" onClick={() => window.location.reload()}>
             بازخوانی صفحه
           </button>
         )}
-        
+
         {status === "temporary-failure" && (
           <button
             type="button"
@@ -293,77 +308,83 @@ export default function DivarConnection({ token, listingUrl }) {
         )}
       </div>
 
+      {/* Step 1: Phone input */}
       {mode === "phone" && (
         <form className="owj-divar-connection__form" onSubmit={submitPhone} noValidate>
-          <label htmlFor="divar-private-phone">شماره موبایل</label>
+          <label htmlFor="divar-private-phone">شماره موبایل حساب دیوار</label>
           <input
             ref={phoneRef}
             id="divar-private-phone"
             name="phone"
             type="tel"
             inputMode="tel"
-            autoComplete="tel"
+            dir="ltr"
+            placeholder="09123456789"
             value={phone}
             aria-invalid={Boolean(phoneError)}
-            aria-describedby={phoneError ? "divar-private-phone-error" : undefined}
-            onBlur={() => {
-              const clean = toEnglishDigits(phone.trim());
-              setPhoneError(/^09\d{9}$/.test(clean) ? "" : messages["invalid-phone"]);
-            }}
-            onChange={(e) => setPhone(e.target.value)}
+            onChange={(event) => setPhone(event.target.value)}
           />
           {phoneError && (
-            <p id="divar-private-phone-error" className="owj-divar-connection__error" role="alert">
+            <p className="owj-divar-connection__error" role="alert">
               {phoneError}
             </p>
           )}
           <div className="owj-divar-connection__form-actions">
-            <button type="submit" disabled={busy}>ارسال کد ورود</button>
-            <button type="button" disabled={busy} onClick={() => setMode(null)}>انصراف</button>
+            <button type="submit" disabled={busy}>
+              ارسال کد تایید
+            </button>
+            <button type="button" disabled={busy} onClick={() => setMode(null)}>
+              انصراف
+            </button>
           </div>
         </form>
       )}
 
+      {/* Step 2: OTP input */}
       {mode === "otp" && (
         <form className="owj-divar-connection__form" onSubmit={submitCode} noValidate>
-          <label htmlFor="divar-private-code">کد تایید</label>
+          <label htmlFor="divar-private-code">کد تایید پیامک‌شده</label>
           <input
             ref={codeRef}
             id="divar-private-code"
             name="code"
             type="text"
             inputMode="numeric"
-            autoComplete="one-time-code"
+            dir="ltr"
             maxLength={8}
+            placeholder="12345"
             value={code}
             aria-invalid={Boolean(codeError)}
-            aria-describedby={codeError ? "divar-private-code-error" : undefined}
-            onBlur={() => {
-              const clean = toEnglishDigits(code.trim());
-              setCodeError(/^\d{4,8}$/.test(clean) ? "" : messages["invalid-code"]);
-            }}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(event) => setCode(event.target.value)}
           />
           {codeError && (
-            <p id="divar-private-code-error" className="owj-divar-connection__error" role="alert">
+            <p className="owj-divar-connection__error" role="alert">
               {codeError}
             </p>
           )}
           <div className="owj-divar-connection__form-actions">
-            <button type="submit" disabled={busy}>تایید کد</button>
-            <button type="button" disabled={busy} onClick={() => setMode("phone")}>تغییر شماره</button>
+            <button type="submit" disabled={busy}>
+              تایید و اتصال
+            </button>
+            <button type="button" disabled={busy} onClick={() => setMode("phone")}>
+              تغییر شماره
+            </button>
           </div>
         </form>
       )}
 
+      {/* Revealed Phone Display */}
       {contactPhone && (
-        <p className="owj-divar-connection__contact">
-          شماره تماس: <a href={`tel:${contactPhone}`}>{persianDigits(contactPhone)}</a>
-        </p>
+        <div className="owj-divar-connection__revealed">
+          <span>شماره آگهی‌دهنده:</span>
+          <a href={`tel:${contactPhone}`}>{persianDigits(contactPhone)}</a>
+        </div>
       )}
 
-      <p role="status">
-        {busy || contactBusy ? "در حال انجام درخواست…" : [messages[status], notice].filter(Boolean).join(" ")}
+      <p role="status" className="owj-divar-connection__status">
+        {busy || contactBusy
+          ? "در حال انجام درخواست…"
+          : [messages[status], notice].filter(Boolean).join(" ")}
       </p>
     </section>
   );

@@ -15,7 +15,7 @@ const listingToken = "public-listing";
 const privateAccessToken = "opaque-private-access-token";
 const phone = "09120000000";
 
-async function setup(t, { enabled = true } = {}) {
+async function setup(t, { enabled = true, contactResponse } = {}) {
   const key = randomBytes(32);
   const calls = [];
   const logs = [];
@@ -92,6 +92,7 @@ async function setup(t, { enabled = true } = {}) {
           });
         }
         if (url.endsWith(`/v8/postcontact/web/contact_info_v2/${listingToken}`)) {
+          if (contactResponse) return contactResponse();
           return Response.json({
             widget_list: [{ data: { value: "+989120000000" } }],
           });
@@ -188,3 +189,30 @@ test("private contact is opt-in and disabled status makes no provider request", 
   })).status, 503);
   assert.deepEqual(calls, []);
 });
+
+for (const [reason, upstreamStatus, contactResponse] of [
+  ["DIVAR_REQUEST_FAILED", 503, () => new Response("sensitive details", { status: 503 })],
+  ["DIVAR_RESPONSE_INVALID", 200, () => new Response("sensitive details")],
+  ["ECONNRESET", null, () => { throw new Error("sensitive details", { cause: { code: "ECONNRESET" } }); }],
+  ["UNEXPECTED_ERROR", null, () => { throw new Error("sensitive details"); }],
+  ["NO_CONTACT_NUMBER", null, () => Response.json({ widget_list: [] })],
+]) {
+  test(`contact diagnostics correlate ${reason} without exposing private data`, async (t) => {
+    const { request, logs } = await setup(t, { contactResponse });
+    await request(DIVAR_PRIVATE_LOGIN_PATH, { method: "POST", body: { phone } });
+    await request(DIVAR_PRIVATE_VERIFY_PATH, { method: "POST", body: { code: "123456" } });
+    const response = await request(DIVAR_PRIVATE_LOOKUP_PATH, { method: "POST", body: { listingToken } });
+    const requestId = response.headers.get("x-request-id");
+    assert.ok(requestId);
+    const empty = reason === "NO_CONTACT_NUMBER";
+    assert.equal(response.status, empty ? 200 : 502);
+    assert.deepEqual(await response.json(), empty ? { phone: null } : { error: "divar-private-contact-unavailable" });
+    const event = empty ? "divar.private-contact.empty" : "divar.private-contact.failed";
+    const context = logs.find(([name]) => name === event)?.[2];
+    assert.deepEqual(context, { requestId, path: DIVAR_PRIVATE_LOOKUP_PATH, reason, ...(empty ? {} : { upstreamStatus }) });
+    assert.ok(logs.some(([name, , fields]) => name === "http.request" && fields.requestId === requestId));
+    for (const secret of [phone, privateAccessToken, listingToken, "sensitive details"]) {
+      assert.ok(!JSON.stringify(logs).includes(secret));
+    }
+  });
+}
