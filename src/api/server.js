@@ -2,18 +2,41 @@ import http from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { buildDashboardPayload } from "./dashboard.js";
-import { buildScoreDetail, buildScoringAnalytics, buildScoringWorkshop } from "./scoringViews.js";
+import {
+  buildScoreDetail,
+  buildScoringAnalytics,
+  buildScoringWorkshop,
+} from "./scoringViews.js";
 import { buildLocationView } from "./locationViews.js";
 import { fetchNearbyPlaces } from "../services/neshanPlaces.js";
 import { buildDataQualityBaseline } from "./dataQuality.js";
-import { describeListingEvidence, listingEvidenceRunId } from "./listingEvidence.js";
-import { calculateSavedScenario, scenarioDocument } from "../scoring/scenarioService.js";
-import { assertBuyerCriteriaPrivacy, BUYER_MATCH_AMENITIES, normalizeBuyerMatchRequest } from "../search/buyerMatcher.js";
+import {
+  describeListingEvidence,
+  listingEvidenceRunId,
+} from "./listingEvidence.js";
+import {
+  calculateSavedScenario,
+  scenarioDocument,
+} from "../scoring/scenarioService.js";
+import {
+  assertBuyerCriteriaPrivacy,
+  BUYER_MATCH_AMENITIES,
+  normalizeBuyerMatchRequest,
+} from "../search/buyerMatcher.js";
 import { normalizeListingPage } from "../storage/listingPagination.js";
 import { OpenAIVoiceService } from "../services/openaiVoice.js";
-import { authorizeAnalyticsRequestWithIdentity, PUBLIC_DASHBOARD_FILE } from "../security/authorization.js";
+import {
+  authorizeAnalyticsRequestWithIdentity,
+  DIVAR_ACCOUNTS_PATH,
+  PUBLIC_DASHBOARD_FILE,
+} from "../security/authorization.js";
 import { createAnalyticsIdentityAdapter } from "../security/analyticsIdentityAdapter.js";
-import { createDivarConnection, DIVAR_CALLBACK_PATH, DIVAR_CONNECTION_PATH, DIVAR_LISTING_TOKEN } from "../security/divarConnection.js";
+import {
+  createDivarConnection,
+  DIVAR_CALLBACK_PATH,
+  DIVAR_CONNECTION_PATH,
+  DIVAR_LISTING_TOKEN,
+} from "../security/divarConnection.js";
 import {
   createDivarPrivateContact,
   DIVAR_PRIVATE_CONTACT_PATH,
@@ -22,19 +45,38 @@ import {
   DIVAR_PRIVATE_VERIFY_PATH,
 } from "../security/divarPrivateContact.js";
 import { getDivarToken } from "../utils/divarUrl.js";
+import { DivarAccount } from "../models/divarAccount.js";
 
 // Only log known labels. Errors and provider responses may contain credentials.
 const contactReasons = new Set([
-  "DIVAR_LOGIN_REJECTED", "DIVAR_CAPTCHA_REQUIRED", "DIVAR_ACCESS_BLOCKED",
-  "DIVAR_REQUEST_FAILED", "DIVAR_RESPONSE_TOO_LARGE", "DIVAR_RESPONSE_INVALID",
-  "DIVAR_LOGIN_RESPONSE_INVALID", "DIVAR_PRIVATE_TOKEN_INVALID",
-  "INVALID_PHONE", "INVALID_LOGIN_INPUT", "INVALID_CONTACT_INPUT",
+  "DIVAR_LOGIN_REJECTED",
+  "DIVAR_CAPTCHA_REQUIRED",
+  "DIVAR_ACCESS_BLOCKED",
+  "DIVAR_REQUEST_FAILED",
+  "DIVAR_RESPONSE_TOO_LARGE",
+  "DIVAR_RESPONSE_INVALID",
+  "DIVAR_LOGIN_RESPONSE_INVALID",
+  "DIVAR_PRIVATE_TOKEN_INVALID",
+  "INVALID_PHONE",
+  "INVALID_LOGIN_INPUT",
+  "INVALID_CONTACT_INPUT",
 ]);
 const networkReasons = new Set([
-  "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT",
-  "EADDRNOTAVAIL", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
-  "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "ERR_TLS_CERT_ALTNAME_INVALID",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EADDRNOTAVAIL",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "CERT_HAS_EXPIRED",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
 function contactFailureReason(error) {
@@ -63,6 +105,7 @@ function sendJson(response, status, value, { maximumBytes = null } = {}) {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
     "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
   });
   response.end(body);
 }
@@ -127,7 +170,8 @@ async function sendStatic(response, file, type, cacheControl = "no-cache") {
       "Content-Type": type,
       "Content-Length": body.length,
       "Cache-Control": cacheControl,
-      "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline' https://static.neshan.org; script-src 'self' https://static.neshan.org; img-src 'self' data: blob: https:; connect-src 'self' https://*.neshan.org; worker-src blob:",
+      "Content-Security-Policy":
+        "default-src 'self'; style-src 'self' 'unsafe-inline' https://static.neshan.org; script-src 'self' https://static.neshan.org; img-src 'self' data: blob: https:; connect-src 'self' https://*.neshan.org; worker-src blob:",
     });
     response.end(body);
     return true;
@@ -139,7 +183,9 @@ async function sendStatic(response, file, type, cacheControl = "no-cache") {
 
 function numberParam(value, fallback, minimum, maximum) {
   const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) ? Math.min(maximum, Math.max(minimum, parsed)) : fallback;
+  return Number.isFinite(parsed)
+    ? Math.min(maximum, Math.max(minimum, parsed))
+    : fallback;
 }
 
 async function readJsonBody(request, maximumBytes = 1_000_000) {
@@ -147,13 +193,18 @@ async function readJsonBody(request, maximumBytes = 1_000_000) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maximumBytes) throw Object.assign(new Error("Request body is too large"), { status: 413 });
+    if (size > maximumBytes)
+      throw Object.assign(new Error("Request body is too large"), {
+        status: 413,
+      });
     chunks.push(chunk);
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
   } catch {
-    throw Object.assign(new Error("Request body must be valid JSON"), { status: 400 });
+    throw Object.assign(new Error("Request body must be valid JSON"), {
+      status: 400,
+    });
   }
 }
 
@@ -162,10 +213,18 @@ async function readBinaryBody(request, maximumBytes = 12_000_000) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maximumBytes) throw Object.assign(new Error("Audio is too large"), { status: 413, code: "audio-too-large" });
+    if (size > maximumBytes)
+      throw Object.assign(new Error("Audio is too large"), {
+        status: 413,
+        code: "audio-too-large",
+      });
     chunks.push(chunk);
   }
-  if (!size) throw Object.assign(new Error("Audio is required"), { status: 400, code: "audio-required" });
+  if (!size)
+    throw Object.assign(new Error("Audio is required"), {
+      status: 400,
+      code: "audio-required",
+    });
   return Buffer.concat(chunks);
 }
 
@@ -174,7 +233,9 @@ function listingQueryOptions(url, queryMaxTimeMs = 2_000) {
     offset: url.searchParams.get("offset") ?? undefined,
     limit: url.searchParams.get("limit") ?? undefined,
   });
-  const districts = url.searchParams.getAll("district").filter((value) => value && value !== "all");
+  const districts = url.searchParams
+    .getAll("district")
+    .filter((value) => value && value !== "all");
   const area = url.searchParams.get("area");
   const city = url.searchParams.get("city");
   const category = url.searchParams.get("category");
@@ -187,33 +248,82 @@ function listingQueryOptions(url, queryMaxTimeMs = 2_000) {
     if (!url.searchParams.has(name)) return undefined;
     const value = Number(url.searchParams.get(name));
     if (!Number.isFinite(value) || value < minimum || value > maximum) {
-      throw Object.assign(new Error(`${name} is outside its allowed numeric range`), { status: 400, code: "invalid-search-range" });
+      throw Object.assign(
+        new Error(`${name} is outside its allowed numeric range`),
+        { status: 400, code: "invalid-search-range" },
+      );
     }
     return value;
   };
   const amenities = url.searchParams.getAll("amenity");
   if (amenities.some((value) => !BUYER_MATCH_AMENITIES.includes(value))) {
-    throw Object.assign(new Error("invalid-amenity"), { status: 400, code: "invalid-amenity" });
+    throw Object.assign(new Error("invalid-amenity"), {
+      status: 400,
+      code: "invalid-amenity",
+    });
   }
   const rawSeenAfter = url.searchParams.get("seenAfter");
   const seenAfter = rawSeenAfter ? new Date(rawSeenAfter) : undefined;
-  if (seenAfter && !Number.isFinite(seenAfter.getTime())) throw Object.assign(new Error("invalid-seen-after"), { status: 400, code: "invalid-seen-after" });
+  if (seenAfter && !Number.isFinite(seenAfter.getTime()))
+    throw Object.assign(new Error("invalid-seen-after"), {
+      status: 400,
+      code: "invalid-seen-after",
+    });
   const sort = url.searchParams.get("sort") || "newest";
-  if (!["newest", "price-asc", "price-desc", "area-desc"].includes(sort)) throw Object.assign(new Error("invalid-sort"), { status: 400, code: "invalid-sort" });
-  if (transactionType && !["buy", "rent"].includes(transactionType)) throw Object.assign(new Error("invalid-transaction-type"), { status: 400, code: "invalid-transaction-type" });
-  return { offset, limit, districts, city, area, category, transactionType, advertiserType, query, readiness, status: lifecycleStatus,
-    minPrice: numeric("minPrice"), maxPrice: numeric("maxPrice"), minPricePerMeter: numeric("minPricePerMeter"), maxPricePerMeter: numeric("maxPricePerMeter"),
-    minArea: numeric("minArea"), maxArea: numeric("maxArea"), minRooms: numeric("minRooms"), maxRooms: numeric("maxRooms"), minYear: numeric("minYear"), amenities,
-    minLatitude: numeric("minLatitude", -90, 90), maxLatitude: numeric("maxLatitude", -90, 90),
-    minLongitude: numeric("minLongitude", -180, 180), maxLongitude: numeric("maxLongitude", -180, 180),
-    minScore: numeric("minScore"), maxScore: numeric("maxScore"), minConfidence: numeric("minConfidence"), maxRisk: numeric("maxRisk"),
-    scoreBand: url.searchParams.get("scoreBand") || undefined, seenAfter, sort,
-    queryMaxTimeMs };
+  if (!["newest", "price-asc", "price-desc", "area-desc"].includes(sort))
+    throw Object.assign(new Error("invalid-sort"), {
+      status: 400,
+      code: "invalid-sort",
+    });
+  if (transactionType && !["buy", "rent"].includes(transactionType))
+    throw Object.assign(new Error("invalid-transaction-type"), {
+      status: 400,
+      code: "invalid-transaction-type",
+    });
+  return {
+    offset,
+    limit,
+    districts,
+    city,
+    area,
+    category,
+    transactionType,
+    advertiserType,
+    query,
+    readiness,
+    status: lifecycleStatus,
+    minPrice: numeric("minPrice"),
+    maxPrice: numeric("maxPrice"),
+    minPricePerMeter: numeric("minPricePerMeter"),
+    maxPricePerMeter: numeric("maxPricePerMeter"),
+    minArea: numeric("minArea"),
+    maxArea: numeric("maxArea"),
+    minRooms: numeric("minRooms"),
+    maxRooms: numeric("maxRooms"),
+    minYear: numeric("minYear"),
+    amenities,
+    minLatitude: numeric("minLatitude", -90, 90),
+    maxLatitude: numeric("maxLatitude", -90, 90),
+    minLongitude: numeric("minLongitude", -180, 180),
+    maxLongitude: numeric("maxLongitude", -180, 180),
+    minScore: numeric("minScore"),
+    maxScore: numeric("maxScore"),
+    minConfidence: numeric("minConfidence"),
+    maxRisk: numeric("maxRisk"),
+    scoreBand: url.searchParams.get("scoreBand") || undefined,
+    seenAfter,
+    sort,
+    queryMaxTimeMs,
+  };
 }
 
 function withinSearchRange(value, minimum, maximum) {
   if (minimum == null && maximum == null) return true;
-  return Number.isFinite(value) && (minimum == null || value >= minimum) && (maximum == null || value <= maximum);
+  return (
+    Number.isFinite(value) &&
+    (minimum == null || value >= minimum) &&
+    (maximum == null || value <= maximum)
+  );
 }
 
 function matchesListingQuery(listing, url) {
@@ -222,46 +332,104 @@ function matchesListingQuery(listing, url) {
     const number = Number(value(name));
     return value(name) !== null && Number.isFinite(number) ? number : null;
   };
-  const districts = url.searchParams.getAll("district").filter((item) => item && item !== "all");
-  if (districts.length && !districts.some((district) => listing.neighborhood === district
-    || listing.district === district
-    || listing.crawlPartition?.area?.name === district
-    || listing.crawlPartition?.area?.slug === district
-    || listing.crawlPartition?.area?.municipalDistricts?.includes(Number(district)))) return false;
+  const districts = url.searchParams
+    .getAll("district")
+    .filter((item) => item && item !== "all");
+  if (
+    districts.length &&
+    !districts.some(
+      (district) =>
+        listing.neighborhood === district ||
+        listing.district === district ||
+        listing.crawlPartition?.area?.name === district ||
+        listing.crawlPartition?.area?.slug === district ||
+        listing.crawlPartition?.area?.municipalDistricts?.includes(
+          Number(district),
+        ),
+    )
+  )
+    return false;
   const category = value("category");
-  if (category && category !== "all" && listing.subcategory !== category && listing.crawlPartition?.category !== category) return false;
+  if (
+    category &&
+    category !== "all" &&
+    listing.subcategory !== category &&
+    listing.crawlPartition?.category !== category
+  )
+    return false;
   const advertiser = value("advertiserType");
-  if (advertiser && advertiser !== "all" && listing.advertiserType !== advertiser) return false;
+  if (
+    advertiser &&
+    advertiser !== "all" &&
+    listing.advertiserType !== advertiser
+  )
+    return false;
   const readiness = value("readiness");
-  if (readiness && readiness !== "all" && listing.quality?.outcome !== readiness) return false;
+  if (
+    readiness &&
+    readiness !== "all" &&
+    listing.quality?.outcome !== readiness
+  )
+    return false;
   const status = value("status");
-  if (status && status !== "all" && listing.lifecycle?.status !== status) return false;
-  const query = String(value("q") || "").trim().toLocaleLowerCase("fa");
-  if (query && !`${listing.title} ${listing.description || ""} ${listing.neighborhood || ""} ${listing.token}`
-    .toLocaleLowerCase("fa").includes(query)) return false;
+  if (status && status !== "all" && listing.lifecycle?.status !== status)
+    return false;
+  const query = String(value("q") || "")
+    .trim()
+    .toLocaleLowerCase("fa");
+  if (
+    query &&
+    !`${listing.title} ${listing.description || ""} ${listing.neighborhood || ""} ${listing.token}`
+      .toLocaleLowerCase("fa")
+      .includes(query)
+  )
+    return false;
   const ranges = [
     [listing.pricing?.price, numeric("minPrice"), numeric("maxPrice")],
-    [listing.pricing?.pricePerMeter, numeric("minPricePerMeter"), numeric("maxPricePerMeter")],
+    [
+      listing.pricing?.pricePerMeter,
+      numeric("minPricePerMeter"),
+      numeric("maxPricePerMeter"),
+    ],
     [listing.property?.area, numeric("minArea"), numeric("maxArea")],
     [listing.property?.rooms, numeric("minRooms"), numeric("maxRooms")],
     [listing.property?.constructionYear, numeric("minYear"), null],
   ];
-  if (ranges.some(([item, minimum, maximum]) => !withinSearchRange(item, minimum, maximum))) return false;
-  if (url.searchParams.getAll("amenity").some((key) => listing.amenities?.[key] !== true)) return false;
+  if (
+    ranges.some(
+      ([item, minimum, maximum]) => !withinSearchRange(item, minimum, maximum),
+    )
+  )
+    return false;
+  if (
+    url.searchParams
+      .getAll("amenity")
+      .some((key) => listing.amenities?.[key] !== true)
+  )
+    return false;
   return true;
 }
 
 function matchesScoreCriteria(score, options, { scenario = false } = {}) {
-  const recommendation = scenario ? score?.scenario?.recommendation : score?.scores?.recommendation;
+  const recommendation = scenario
+    ? score?.scenario?.recommendation
+    : score?.scores?.recommendation;
   const band = scenario ? score?.scenario?.band : score?.scores?.band;
-  return withinSearchRange(recommendation, options.minScore, options.maxScore)
-    && (!options.scoreBand || options.scoreBand === "all" || band === options.scoreBand)
-    && withinSearchRange(score?.scores?.confidence, options.minConfidence)
-    && withinSearchRange(score?.scores?.risk, null, options.maxRisk);
+  return (
+    withinSearchRange(recommendation, options.minScore, options.maxScore) &&
+    (!options.scoreBand ||
+      options.scoreBand === "all" ||
+      band === options.scoreBand) &&
+    withinSearchRange(score?.scores?.confidence, options.minConfidence) &&
+    withinSearchRange(score?.scores?.risk, null, options.maxRisk)
+  );
 }
 
 function plainScenario(document) {
-  const value = typeof document?.toObject === "function" ? document.toObject({ flattenMaps: true }) : document;
+  const value =
+    typeof document?.toObject === "function"
+      ? document.toObject({ flattenMaps: true })
+      : document;
   const { _id, ...scenario } = JSON.parse(JSON.stringify(value));
   return scenario;
 }
@@ -274,82 +442,131 @@ function externalListing(listing) {
     coordinates: {
       ...listing.coordinates,
       latitude: Number.isFinite(latitude) ? Number(latitude.toFixed(4)) : null,
-      longitude: Number.isFinite(longitude) ? Number(longitude.toFixed(4)) : null,
+      longitude: Number.isFinite(longitude)
+        ? Number(longitude.toFixed(4))
+        : null,
     },
   };
 }
 
 export const _catalogFilterHelpers = {
   matchesListingQuery,
-  matchesScoreQuery: (score, url, mode) => matchesScoreCriteria(score, listingQueryOptions(url), mode),
+  matchesScoreQuery: (score, url, mode) =>
+    matchesScoreCriteria(score, listingQueryOptions(url), mode),
 };
 
 function dashboardRoute(pathname) {
-  return pathname === "/" || pathname === "/score-analytics" || pathname === "/score-workshop"
-    || pathname === "/data-quality" || pathname === "/catalog" || pathname === "/buyer-matching"
-    || pathname === "/auth/callback" || /^\/explore(?:\/[a-z0-9-]+)?$/i.test(pathname)
-    || /^\/listing\/[A-Za-z0-9_-]+$/.test(pathname);
+  return (
+    pathname === "/" ||
+    pathname === "/score-analytics" ||
+    pathname === "/score-workshop" ||
+    pathname === "/data-quality" ||
+    pathname === "/catalog" ||
+    pathname === "/buyer-matching" ||
+    pathname === "/auth/callback" ||
+    /^\/explore(?:\/[a-z0-9-]+)?$/i.test(pathname) ||
+    /^\/listing\/[A-Za-z0-9_-]+$/.test(pathname)
+  );
 }
 
-export function createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor = null, identityAdapter = null, divarOptions, divarPrivateOptions }) {
+export function createAnalyticsServer({
+  config,
+  store,
+  analytics,
+  crawler,
+  logger,
+  resourceMonitor = null,
+  identityAdapter = null,
+  divarOptions,
+  divarPrivateOptions,
+}) {
   const identity = identityAdapter || createAnalyticsIdentityAdapter(config);
   const divar = createDivarConnection(config.divar, identity, divarOptions);
-  
+
   const outboundIps = (process.env.OUTBOUND_IPS || "")
-  .split(",")
-  .map((ip) => ip.trim())
-  .filter(Boolean);
+    .split(",")
+    .map((ip) => ip.trim())
+    .filter(Boolean);
 
-let outboundIpIndex = 0;
-const outboundAgents = outboundIps.map((ip) => new Agent({ connect: { localAddress: ip } }));
+  let outboundIpIndex = 0;
+  const outboundAgents = outboundIps.map(
+    (ip) => new Agent({ connect: { localAddress: ip } }),
+  );
 
-function rotatingDivarFetch(url, options = {}) {
-  if (outboundAgents.length === 0) {
-    return fetch(url, options);
+  function rotatingDivarFetch(url, options = {}) {
+    if (outboundAgents.length === 0) {
+      return fetch(url, options);
+    }
+    const dispatcher = outboundAgents[outboundIpIndex % outboundAgents.length];
+    outboundIpIndex = (outboundIpIndex + 1) % outboundAgents.length;
+    return fetch(url, { ...options, dispatcher });
   }
-  const dispatcher = outboundAgents[outboundIpIndex % outboundAgents.length];
-  outboundIpIndex = (outboundIpIndex + 1) % outboundAgents.length;
-  return fetch(url, { ...options, dispatcher });
-}
 
-const divarPrivate = createDivarPrivateContact(config.divar, identity, {
-  fetchImpl: rotatingDivarFetch,
-  ...divarPrivateOptions,
-});
+  const divarPrivate = createDivarPrivateContact(config.divar, identity, {
+    fetchImpl: rotatingDivarFetch,
+    ...divarPrivateOptions,
+  });
   const scenarioModel = store.scoringScenarioModel;
   let recommendationAnalysisCache = { key: null, value: new Map() };
   let activeBuyerSearches = 0;
-  const readScoredSnapshot = createCachedJsonReader(config.paths.scoredListings, null);
+  const readScoredSnapshot = createCachedJsonReader(
+    config.paths.scoredListings,
+    null,
+  );
   const scoredDocumentCache = { value: null, expiresAt: 0, pending: null };
   const scenarioCalculationCache = new Map();
-  const openaiVoice = new OpenAIVoiceService({ apiKey: config.openaiApiKey, options: config.openai });
+  const openaiVoice = new OpenAIVoiceService({
+    apiKey: config.openaiApiKey,
+    options: config.openai,
+  });
   const annotateListings = async (listings) => {
     let context = null;
     if (typeof store.listingEvidenceBatch === "function" && listings.length) {
-      try { context = await store.listingEvidenceBatch(listings, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 }); }
-      catch { logger.warn("listing.evidence.unavailable", "Listing evidence is temporarily unavailable"); }
+      try {
+        context = await store.listingEvidenceBatch(listings, {
+          queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
+        });
+      } catch {
+        logger.warn(
+          "listing.evidence.unavailable",
+          "Listing evidence is temporarily unavailable",
+        );
+      }
     }
     return listings.map((listing) => ({
       ...externalListing(listing),
-      listingEvidence: describeListingEvidence(listing,
-        context?.scoreAvailable ? context.scores.get(listing.token) || null : undefined,
-        context?.runs.get(listingEvidenceRunId(listing)) || null),
-      ...(listing.scenarioScore ? { scenarioEvidence: describeListingEvidence(listing, listing.scenarioScore).score } : {}),
+      listingEvidence: describeListingEvidence(
+        listing,
+        context?.scoreAvailable
+          ? context.scores.get(listing.token) || null
+          : undefined,
+        context?.runs.get(listingEvidenceRunId(listing)) || null,
+      ),
+      ...(listing.scenarioScore
+        ? {
+            scenarioEvidence: describeListingEvidence(
+              listing,
+              listing.scenarioScore,
+            ).score,
+          }
+        : {}),
     }));
   };
   const loadScoredDocument = async () => {
     if (typeof store.latestScoredListings === "function") {
       const latest = await store.latestScoredListings();
-      if (latest.listings.length) return {
-        schemaVersion: "1.0.0",
-        scoringVersion: latest.model.version,
-        generatedAt: latest.model.generatedAt,
-        modelValidation: latest.model.metrics?.modelValidation || {},
-        summary: latest.model.metrics?.scoring || {},
-        valuationValidation: latest.model.metrics?.scoring?.valuationValidation || {},
-        listings: latest.listings,
-        source: { type: "mongodb", modelId: latest.model.modelId },
-      };
+      if (latest.listings.length)
+        return {
+          schemaVersion: "1.0.0",
+          scoringVersion: latest.model.version,
+          generatedAt: latest.model.generatedAt,
+          modelValidation: latest.model.metrics?.modelValidation || {},
+          summary: latest.model.metrics?.scoring || {},
+          valuationValidation:
+            latest.model.metrics?.scoring?.valuationValidation || {},
+          listings: latest.listings,
+          source: { type: "mongodb", modelId: latest.model.modelId },
+        };
     }
     return readScoredSnapshot();
   };
@@ -378,19 +595,31 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
       scoredDocument?.generatedAt,
       scoredDocument?.listings?.length,
     ].join(":");
-    const key = JSON.stringify([scenario.scenarioId, scenario.updatedAt, scenario.config, scoreVersion]);
-    if (scenarioCalculationCache.has(key)) return scenarioCalculationCache.get(key);
+    const key = JSON.stringify([
+      scenario.scenarioId,
+      scenario.updatedAt,
+      scenario.config,
+      scoreVersion,
+    ]);
+    if (scenarioCalculationCache.has(key))
+      return scenarioCalculationCache.get(key);
     const calculated = calculateSavedScenario(scoredDocument, scenario);
     scenarioCalculationCache.set(key, calculated);
     while (scenarioCalculationCache.size > 24) {
-      scenarioCalculationCache.delete(scenarioCalculationCache.keys().next().value);
+      scenarioCalculationCache.delete(
+        scenarioCalculationCache.keys().next().value,
+      );
     }
     return calculated;
   };
+
   const server = http.createServer(async (request, response) => {
     const startedAt = Date.now();
     const requestId = randomUUID();
-    const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+    const url = new URL(
+      request.url,
+      `http://${request.headers.host || "localhost"}`,
+    );
     const originalPath = url.pathname;
     let status = 200;
     response.once("finish", () => {
@@ -404,20 +633,39 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
     });
 
     try {
+      if (originalPath === "/api/internal/sms-webhook") {
+        return sendJson(response, 404, { error: "not-found" });
+      }
+
       if (originalPath === "/analytics-push") {
-        if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
-        if (!identity.enabled || !identity.client?.pushDevice) return sendJson(response, 503, { error: "identity-required" });
+        if (request.method !== "POST")
+          return sendJson(response, 405, { error: "method-not-allowed" });
+        if (!identity.enabled || !identity.client?.pushDevice)
+          return sendJson(response, 503, { error: "identity-required" });
         identity.validateOrigin(request);
-        const session = await identity.authenticate(request, { requiredScope: "analytics:catalog", requestId });
-        if (!session.ok) return sendJson(response, session.status, { error: session.error });
+        const session = await identity.authenticate(request, {
+          requiredScope: "analytics:catalog",
+          requestId,
+        });
+        if (!session.ok)
+          return sendJson(response, session.status, { error: session.error });
         const data = await readJsonBody(request, 4096);
-        if (data?.accountId !== session.principal || !["settings", "subscribe", "unsubscribe", "test"].includes(data.action)) {
+        if (
+          data?.accountId !== session.principal ||
+          !["settings", "subscribe", "unsubscribe", "test"].includes(
+            data.action,
+          )
+        ) {
           return sendJson(response, 400, { error: "invalid-push-request" });
         }
         response.setHeader("Cache-Control", "private, no-store");
         const result = await identity.client.pushDevice({
-          subject: session.principal, authorizationEstablishedAt: session.authorizationEstablishedAt,
-          requestId, action: data.action, endpoint: data.endpoint, keys: data.keys,
+          subject: session.principal,
+          authorizationEstablishedAt: session.authorizationEstablishedAt,
+          requestId,
+          action: data.action,
+          endpoint: data.endpoint,
+          keys: data.keys,
         });
         return sendJson(response, 200, result);
       }
@@ -430,26 +678,40 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
       if (privateContactRoute) {
         response.setHeader("X-Request-ID", requestId);
         response.setHeader("Referrer-Policy", "no-referrer");
-        const allowedMethods = originalPath === DIVAR_PRIVATE_CONTACT_PATH
-          ? ["GET", "DELETE"] : ["POST"];
+        const allowedMethods =
+          originalPath === DIVAR_PRIVATE_CONTACT_PATH
+            ? ["GET", "DELETE"]
+            : ["POST"];
         if (!allowedMethods.includes(request.method)) {
           return sendJson(response, 405, { error: "method-not-allowed" });
         }
         if (!divarPrivate) {
           return request.method === "GET"
             ? sendJson(response, 200, { status: "unavailable" })
-            : sendJson(response, 503, { error: "divar-private-contact-not-configured" });
+            : sendJson(response, 503, {
+                error: "divar-private-contact-not-configured",
+              });
         }
         if (request.method !== "GET") identity.validateOrigin(request);
-        const session = await identity.authenticate(request, { requiredScope: "analytics:catalog", requestId });
-        if (!session.ok) return sendJson(response, session.status, { error: session.error });
-        if (request.method === "GET") return sendJson(response, 200, await divarPrivate.status(session));
+        const session = await identity.authenticate(request, {
+          requiredScope: "analytics:catalog",
+          requestId,
+        });
+        if (!session.ok)
+          return sendJson(response, session.status, { error: session.error });
+        if (request.method === "GET")
+          return sendJson(response, 200, await divarPrivate.status(session));
         if (request.method === "DELETE") {
-          return await divarPrivate.disconnect(session)
+          return (await divarPrivate.disconnect(session))
             ? sendJson(response, 200, { status: "disconnected" })
             : sendJson(response, 401, { error: "session-expired" });
         }
-        if (String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+        if (
+          String(request.headers["content-type"] || "")
+            .split(";")[0]
+            .trim()
+            .toLowerCase() !== "application/json"
+        ) {
           return sendJson(response, 415, { error: "json-required" });
         }
         const body = await readJsonBody(request, 1_024);
@@ -458,52 +720,83 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           if (typeof phone !== "string" || !/^09\d{9}$/.test(phone)) {
             return sendJson(response, 400, { error: "invalid-phone" });
           }
-          const retryAfter = divarPrivate.retryAfter(session.principal, "login");
+          const retryAfter = divarPrivate.retryAfter(
+            session.principal,
+            "login",
+          );
           if (retryAfter) {
             response.setHeader("Retry-After", String(retryAfter));
-            return sendJson(response, 429, { error: "divar-sign-in-rate-limited" });
+            return sendJson(response, 429, {
+              error: "divar-sign-in-rate-limited",
+            });
           }
           const result = await divarPrivate.begin(session, phone);
-          return result ? sendJson(response, 200, result)
+          return result
+            ? sendJson(response, 200, result)
             : sendJson(response, 401, { error: "session-expired" });
         }
         if (originalPath === DIVAR_PRIVATE_VERIFY_PATH) {
           const code = body?.code;
           if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) {
-            return sendJson(response, 400, { error: "invalid-verification-code" });
+            return sendJson(response, 400, {
+              error: "invalid-verification-code",
+            });
           }
           const result = await divarPrivate.verify(session, code);
-          return result ? sendJson(response, 200, result)
+          return result
+            ? sendJson(response, 200, result)
             : sendJson(response, 400, { error: "verification-expired" });
         }
         const listingToken = body?.listingToken;
-        if (typeof listingToken !== "string" || !DIVAR_LISTING_TOKEN.test(listingToken)) {
+        if (
+          typeof listingToken !== "string" ||
+          !DIVAR_LISTING_TOKEN.test(listingToken)
+        ) {
           return sendJson(response, 400, { error: "invalid-listing-token" });
         }
-        const listing = typeof store.publicListing === "function"
-          ? await store.publicListing(listingToken, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
-          : store.getListing(listingToken);
+        const listing =
+          typeof store.publicListing === "function"
+            ? await store.publicListing(listingToken, {
+                queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
+              })
+            : store.getListing(listingToken);
         if (!listing || getDivarToken(listing.url) !== listingToken) {
           return sendJson(response, 404, { error: "listing-not-found" });
         }
         const retryAfter = divarPrivate.retryAfter(session.principal, "lookup");
         if (retryAfter) {
           response.setHeader("Retry-After", String(retryAfter));
-          return sendJson(response, 429, { error: "divar-contact-rate-limited" });
+          return sendJson(response, 429, {
+            error: "divar-contact-rate-limited",
+          });
         }
         const result = await divarPrivate.lookup(session, listingToken);
         if (result && !result.phone) {
-          logger.info("divar.private-contact.empty", "No usable contact number returned", {
-            requestId, path: originalPath, reason: "NO_CONTACT_NUMBER",
-          });
+          logger.info(
+            "divar.private-contact.empty",
+            "No usable contact number returned",
+            {
+              requestId,
+              path: originalPath,
+              reason: "NO_CONTACT_NUMBER",
+            },
+          );
         }
-        return result ? sendJson(response, 200, result)
+        return result
+          ? sendJson(response, 200, result)
           : sendJson(response, 401, { error: "private-contact-not-connected" });
       }
-      if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
+      if (
+        originalPath === DIVAR_CONNECTION_PATH ||
+        originalPath === DIVAR_CALLBACK_PATH
+      ) {
         response.setHeader("Referrer-Policy", "no-referrer");
         const callback = originalPath === DIVAR_CALLBACK_PATH;
-        if (!(callback ? ["GET"] : ["GET", "POST", "DELETE"]).includes(request.method)) {
+        if (
+          !(callback ? ["GET"] : ["GET", "POST", "DELETE"]).includes(
+            request.method,
+          )
+        ) {
           return sendJson(response, 405, { error: "method-not-allowed" });
         }
         if (!divar) {
@@ -512,72 +805,132 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
             : sendJson(response, 200, { status: "unavailable" });
         }
         if (request.method !== "GET") identity.validateOrigin(request);
-        const session = await identity.authenticate(request, { requiredScope: "analytics:catalog", requestId });
-        if (!session.ok) return sendJson(response, session.status, { error: session.error });
+        const session = await identity.authenticate(request, {
+          requiredScope: "analytics:catalog",
+          requestId,
+        });
+        if (!session.ok)
+          return sendJson(response, session.status, { error: session.error });
         if (callback) {
           const outcome = await divar.complete(session, url.searchParams);
-          if (!outcome) return sendJson(response, 400, { error: "invalid-divar-state" });
+          if (!outcome)
+            return sendJson(response, 400, { error: "invalid-divar-state" });
           response.writeHead(303, {
             Location: `/listing/${outcome.listingToken}?divar=${outcome.result}`,
             "Cache-Control": "no-store",
           });
           return response.end();
         }
-        if (request.method === "GET") return sendJson(response, 200, divar.status(session));
+        if (request.method === "GET")
+          return sendJson(response, 200, divar.status(session));
         if (request.method === "DELETE") {
-          return await divar.disconnect(session) ? sendJson(response, 200, { status: "disconnected" })
+          return (await divar.disconnect(session))
+            ? sendJson(response, 200, { status: "disconnected" })
             : sendJson(response, 401, { error: "session-expired" });
         }
-        if (String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+        if (
+          String(request.headers["content-type"] || "")
+            .split(";")[0]
+            .trim()
+            .toLowerCase() !== "application/json"
+        ) {
           return sendJson(response, 415, { error: "json-required" });
         }
         const body = await readJsonBody(request, 1_024);
         const token = body?.listingToken;
-        if (typeof token !== "string" || !DIVAR_LISTING_TOKEN.test(token)) return sendJson(response, 400, { error: "invalid-listing-token" });
-        const listing = typeof store.publicListing === "function"
-          ? await store.publicListing(token, { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
-          : store.getListing(token);
-        if (!listing || getDivarToken(listing.url) !== token) return sendJson(response, 404, { error: "listing-not-found" });
+        if (typeof token !== "string" || !DIVAR_LISTING_TOKEN.test(token))
+          return sendJson(response, 400, { error: "invalid-listing-token" });
+        const listing =
+          typeof store.publicListing === "function"
+            ? await store.publicListing(token, {
+                queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
+              })
+            : store.getListing(token);
+        if (!listing || getDivarToken(listing.url) !== token)
+          return sendJson(response, 404, { error: "listing-not-found" });
         const retryAfter = divar.retryAfter(session.principal);
         if (retryAfter) {
           response.setHeader("Retry-After", String(retryAfter));
-          return sendJson(response, 429, { error: "divar-sign-in-rate-limited" });
+          return sendJson(response, 429, {
+            error: "divar-sign-in-rate-limited",
+          });
         }
         const authorizeUrl = await divar.begin(session, token);
-        return authorizeUrl ? sendJson(response, 200, { authorizeUrl }) : sendJson(response, 401, { error: "session-expired" });
+        return authorizeUrl
+          ? sendJson(response, 200, { authorizeUrl })
+          : sendJson(response, 401, { error: "session-expired" });
       }
-      if (request.method === "GET" && originalPath === "/auth/v1/analytics/session") {
-        const redirectUri = url.searchParams.get("redirectUri") || config.identity?.allowedRedirectUris?.[0];
-        return sendJson(response, 200, await identity.current(request, response, { redirectUri, requestId }));
+      if (
+        request.method === "GET" &&
+        originalPath === "/auth/v1/analytics/session"
+      ) {
+        const redirectUri =
+          url.searchParams.get("redirectUri") ||
+          config.identity?.allowedRedirectUris?.[0];
+        return sendJson(
+          response,
+          200,
+          await identity.current(request, response, { redirectUri, requestId }),
+        );
       }
-      if (request.method === "POST" && originalPath === "/auth/v1/analytics/session") {
+      if (
+        request.method === "POST" &&
+        originalPath === "/auth/v1/analytics/session"
+      ) {
         const body = await readJsonBody(request, 8_192);
-        return sendJson(response, 201, await identity.exchange(request, response, body, requestId));
+        return sendJson(
+          response,
+          201,
+          await identity.exchange(request, response, body, requestId),
+        );
       }
-      if (request.method === "POST" && originalPath === "/auth/v1/analytics/logout") {
+      if (
+        request.method === "POST" &&
+        originalPath === "/auth/v1/analytics/logout"
+      ) {
         await readJsonBody(request, 1_024);
-        return sendJson(response, 200, await identity.logout(request, response));
+        return sendJson(
+          response,
+          200,
+          await identity.logout(request, response),
+        );
       }
       // The HTML shell contains no identity data or credential. It must load so
       // the browser can show accessible auth states and start Web authorization.
-      if (identity.enabled && request.method === "GET" && dashboardRoute(originalPath)) {
-        const sent = await sendStatic(response, new URL("../../public/index.html", import.meta.url), STATIC_TYPES[".html"]);
+      if (
+        identity.enabled &&
+        request.method === "GET" &&
+        dashboardRoute(originalPath)
+      ) {
+        const sent = await sendStatic(
+          response,
+          new URL("../../public/index.html", import.meta.url),
+          STATIC_TYPES[".html"],
+        );
         if (sent) return;
         return sendJson(response, 503, { error: "dashboard-not-built" });
       }
 
       const authorization = await authorizeAnalyticsRequestWithIdentity(
-        request, originalPath, config.security, identity, requestId,
+        request,
+        originalPath,
+        config.security,
+        identity,
+        requestId,
       );
       if (!authorization.ok) {
-        logger.warn("http.authorization.denied", "Analytics request authorization denied", {
-          requestId,
-          method: request.method,
-          path: originalPath,
-          requiredRole: authorization.classification.role,
-          status: authorization.status,
-          error: authorization.error,
-        });
+        logger.warn(
+          "http.authorization.denied",
+          "Analytics request authorization denied",
+          {
+            requestId,
+            method: request.method,
+            path: originalPath,
+            requiredRole: authorization.classification.role,
+            status: authorization.status,
+            error: authorization.error,
+          },
+        );
         return sendJson(response, authorization.status, {
           error: authorization.error,
           requiredRole: authorization.classification.role,
@@ -585,54 +938,153 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         });
       }
 
+      if (originalPath === DIVAR_ACCOUNTS_PATH) {
+        if (request.method === "GET") {
+          const accounts = await DivarAccount.find({})
+            .select("phone status dailyLookups dailyLimit totalLookups lastUsedAt -_id")
+            .sort({ createdAt: -1 })
+            .lean();
+          const active = accounts.filter((account) => account.status === "active");
+          const stats = {
+            total: accounts.length,
+            active: active.length,
+            dailyLookups: accounts.reduce((sum, a) => sum + (a.dailyLookups ?? 0), 0),
+            capacity: active.reduce((sum, a) => sum + (a.dailyLimit ?? 20), 0),
+          };
+          return sendJson(response, 200, { ok: true, stats, accounts });
+        }
+        if (!["POST", "DELETE"].includes(request.method)) {
+          response.setHeader("Allow", "GET, POST, DELETE");
+          return sendJson(response, 405, { error: "method-not-allowed" });
+        }
+        identity.validateOrigin(request);
+        if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || "")) {
+          return sendJson(response, 415, { error: "json-required" });
+        }
+        // Keep numbers out of reverse proxy and HTTP request logs.
+        const body = await readJsonBody(request, 1024);
+        if (typeof body?.phone !== "string" || !/^09\d{9}$/.test(body.phone)
+            || Object.keys(body).length !== 1) {
+          return sendJson(response, 400, { error: "invalid-phone" });
+        }
+        const phone = body.phone;
+        if (request.method === "POST") {
+          // Local registration never changes the credentials or status of an existing account.
+          const result = await DivarAccount.updateOne(
+            { phone },
+            { $setOnInsert: { phone, status: "unverified", createdAt: new Date(), updatedAt: new Date() } },
+            { upsert: true, runValidators: true, timestamps: false },
+          );
+          if (!result.upsertedCount) return sendJson(response, 409, { error: "already-registered" });
+          return sendJson(response, 201, { ok: true, status: "unverified" });
+        }
+        const result = await DivarAccount.deleteOne({ phone });
+        if (!result.deletedCount) return sendJson(response, 404, { error: "account-not-found" });
+        return sendJson(response, 200, { ok: true });
+      }
+
       if (authorization.classification.audience === "web-staff") {
         identity.validateOrigin(request);
-        if (String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+        if (
+          String(request.headers["content-type"] || "")
+            .split(";")[0]
+            .trim()
+            .toLowerCase() !== "application/json"
+        ) {
           return sendJson(response, 415, { error: "json-required" });
         }
         const body = await readJsonBody(request, 32_768);
-        const action = originalPath === "/listing-assignments/summary" ? "summary" : "assign";
+        const action =
+          originalPath === "/listing-assignments/summary"
+            ? "summary"
+            : "assign";
         const rawTokens = action === "summary" ? body?.tokens : [body?.token];
-        if (!Array.isArray(rawTokens) || !rawTokens.length || rawTokens.length > 100 ||
-            rawTokens.some((token) => typeof token !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(token))) {
+        if (
+          !Array.isArray(rawTokens) ||
+          !rawTokens.length ||
+          rawTokens.length > 100 ||
+          rawTokens.some(
+            (token) =>
+              typeof token !== "string" ||
+              !/^[A-Za-z0-9_-]{1,200}$/.test(token),
+          )
+        ) {
           return sendJson(response, 400, { error: "invalid-listing-tokens" });
         }
         const result = await identity.client.listingAssignments({
-          subject: authorization.principal, authorizationEstablishedAt: authorization.authorizationEstablishedAt,
-          requestId, action, ...(action === "summary" ? { tokens: [...new Set(rawTokens)] } : { token: rawTokens[0] }),
+          subject: authorization.principal,
+          authorizationEstablishedAt: authorization.authorizationEstablishedAt,
+          requestId,
+          action,
+          ...(action === "summary"
+            ? { tokens: [...new Set(rawTokens)] }
+            : { token: rawTokens[0] }),
         });
         // Never forward the staff roster to a personal catalog session.
         if (authorization.scopes.includes("analytics:catalog")) {
-          result.listings = result.listings.map(({ token, assignedToMe }) => ({ token, assignedToMe, assignees: [] }));
+          result.listings = result.listings.map(({ token, assignedToMe }) => ({
+            token,
+            assignedToMe,
+            assignees: [],
+          }));
         }
-        const myListingsUrl = new URL("/admin#Myproperties", identity.webAuthorizeUrl).href;
+        const myListingsUrl = new URL(
+          "/admin#Myproperties",
+          identity.webAuthorizeUrl,
+        ).href;
         return sendJson(response, 200, { ...result, myListingsUrl });
       }
 
       // Internal v1 is an authenticated compatibility adapter over the stable
       // public market contracts. The service credential is never returned to
       // a browser, and CRM/customer identity is not accepted by these routes.
-      if (request.method === "POST" && url.pathname === "/internal/v1/listing-photos") {
+      if (
+        request.method === "POST" &&
+        url.pathname === "/internal/v1/listing-photos"
+      ) {
         const body = await readJsonBody(request, 12000);
-        if (!Array.isArray(body?.tokens) || !body.tokens.length || body.tokens.length > 50 ||
-            body.tokens.some(token => typeof token !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(token))) {
+        if (
+          !Array.isArray(body?.tokens) ||
+          !body.tokens.length ||
+          body.tokens.length > 50 ||
+          body.tokens.some(
+            (token) =>
+              typeof token !== "string" ||
+              !/^[A-Za-z0-9_-]{1,200}$/.test(token),
+          )
+        ) {
           return sendJson(response, 400, { error: "invalid-listing-tokens" });
         }
         const tokens = [...new Set(body.tokens)];
-        const found = typeof store.listingPhotos === "function"
-          ? await store.listingPhotos(tokens)
-          : tokens.map(token => store.getListing(token)).filter(Boolean);
-        return sendJson(response, 200, { listings: found.map(({ token, images }) => ({
-          token, images: (images || []).slice(0, 4).map(({ thumbnailUrl, url }) => ({ thumbnailUrl, url })),
-        })) });
+        const found =
+          typeof store.listingPhotos === "function"
+            ? await store.listingPhotos(tokens)
+            : tokens.map((token) => store.getListing(token)).filter(Boolean);
+        return sendJson(response, 200, {
+          listings: found.map(({ token, images }) => ({
+            token,
+            images: (images || [])
+              .slice(0, 4)
+              .map(({ thumbnailUrl, url }) => ({ thumbnailUrl, url })),
+          })),
+        });
       }
-      if (request.method === "GET" && url.pathname === "/internal/v1/listings") {
+      if (
+        request.method === "GET" &&
+        url.pathname === "/internal/v1/listings"
+      ) {
         url.pathname = "/listings";
-      } else if (request.method === "POST" && url.pathname === "/internal/v1/buyer-matches/search") {
+      } else if (
+        request.method === "POST" &&
+        url.pathname === "/internal/v1/buyer-matches/search"
+      ) {
         url.pathname = "/buyer-matches/search";
       } else {
-        const internalListing = url.pathname.match(/^\/internal\/v1\/listings\/([A-Za-z0-9_-]+)$/);
-        if (request.method === "GET" && internalListing) url.pathname = `/listings/${internalListing[1]}`;
+        const internalListing = url.pathname.match(
+          /^\/internal\/v1\/listings\/([A-Za-z0-9_-]+)$/,
+        );
+        if (request.method === "GET" && internalListing)
+          url.pathname = `/listings/${internalListing[1]}`;
       }
 
       if (request.method === "GET" && url.pathname === "/health") {
@@ -649,11 +1101,17 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           status: identityReady ? "ready" : "not-ready",
           service: "owj-market-analytics",
           storage: config.mongoUri ? "mongodb" : "json",
-          webIdentity: identity.enabled ? (identity.client.configured ? "configured" : "unavailable") : "disabled",
+          webIdentity: identity.enabled
+            ? identity.client.configured
+              ? "configured"
+              : "unavailable"
+            : "disabled",
         });
       }
 
-      const internalValuation = originalPath.match(/^\/internal\/v1\/listings\/([A-Za-z0-9_-]+)\/valuation$/);
+      const internalValuation = originalPath.match(
+        /^\/internal\/v1\/listings\/([A-Za-z0-9_-]+)\/valuation$/,
+      );
       if (request.method === "GET" && internalValuation) {
         if (typeof store.listingValuation !== "function") {
           return sendJson(response, 503, { error: "mongodb-required" });
@@ -661,7 +1119,11 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         const valuation = await store.listingValuation(internalValuation[1], {
           queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
         });
-        if (!valuation) return sendJson(response, 503, { error: "valuation-unavailable", token: internalValuation[1] });
+        if (!valuation)
+          return sendJson(response, 503, {
+            error: "valuation-unavailable",
+            token: internalValuation[1],
+          });
         return valuation.valuationStatus === "missing-listing"
           ? sendJson(response, 404, valuation)
           : sendJson(response, 200, valuation, { maximumBytes: 131_072 });
@@ -677,30 +1139,59 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
       }
 
       if (request.method === "GET" && url.pathname === "/listing-facets") {
-        const facets = typeof store.listingFacets === "function" ? await store.listingFacets() : { districts: [], categories: [], bounds: {} };
+        const facets =
+          typeof store.listingFacets === "function"
+            ? await store.listingFacets()
+            : { districts: [], categories: [], bounds: {} };
         return sendJson(response, 200, facets);
       }
 
       if (request.method === "GET" && url.pathname === "/ai/voice/status") {
         return sendJson(response, 200, {
           enabled: openaiVoice.enabled,
-          transcriptionModel: openaiVoice.enabled ? config.openai?.transcriptionModel : null,
+          transcriptionModel: openaiVoice.enabled
+            ? config.openai?.transcriptionModel
+            : null,
           filterModel: openaiVoice.enabled ? config.openai?.filterModel : null,
-          speechModel: openaiVoice.enabled ? config.openai?.realtimeModel : null,
+          speechModel: openaiVoice.enabled
+            ? config.openai?.realtimeModel
+            : null,
         });
       }
 
-      if (request.method === "POST" && url.pathname === "/ai/voice/catalog-filters") {
-        const mimeType = String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
-        if (!new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"]).has(mimeType)) {
-          throw Object.assign(new Error("Unsupported audio format"), { status: 415, code: "unsupported-audio" });
+      if (
+        request.method === "POST" &&
+        url.pathname === "/ai/voice/catalog-filters"
+      ) {
+        const mimeType = String(request.headers["content-type"] || "")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        if (
+          !new Set([
+            "audio/webm",
+            "audio/ogg",
+            "audio/mp4",
+            "audio/mpeg",
+            "audio/wav",
+            "audio/x-wav",
+          ]).has(mimeType)
+        ) {
+          throw Object.assign(new Error("Unsupported audio format"), {
+            status: 415,
+            code: "unsupported-audio",
+          });
         }
         const audio = await readBinaryBody(request);
         const [facets, scenarios] = await Promise.all([
           typeof store.listingFacets === "function"
-            ? store.listingFacets() : Promise.resolve({ districts: [], categories: [] }),
+            ? store.listingFacets()
+            : Promise.resolve({ districts: [], categories: [] }),
           scenarioModel
-            ? scenarioModel.find({ active: true }).select({ _id: 0, scenarioId: 1, name: 1 }).lean()
+            ? scenarioModel
+                .find({ active: true })
+                .select({ _id: 0, scenarioId: 1, name: 1 })
+                .lean()
             : Promise.resolve([]),
         ]);
         const result = await openaiVoice.voiceToFilters(audio, {
@@ -709,13 +1200,17 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           categories: facets.categories || [],
           scenarios,
         });
-        logger.info("openai.voice.catalog-filters", "Voice catalog filters created", {
-          requestId,
-          audioBytes: audio.length,
-          transcriptCharacters: result.transcript.length,
-          districtCount: result.filters.districts.length,
-          scenarioSelected: Boolean(result.filters.scenarioId),
-        });
+        logger.info(
+          "openai.voice.catalog-filters",
+          "Voice catalog filters created",
+          {
+            requestId,
+            audioBytes: audio.length,
+            transcriptCharacters: result.transcript.length,
+            districtCount: result.filters.districts.length,
+            scenarioSelected: Boolean(result.filters.scenarioId),
+          },
+        );
         return sendJson(response, 200, result);
       }
 
@@ -723,7 +1218,10 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         const body = await readJsonBody(request, 8_000);
         const text = typeof body.text === "string" ? body.text.trim() : "";
         if (!text || text.length > 800) {
-          throw Object.assign(new Error("Speech text must contain 1 to 800 characters"), { status: 400, code: "invalid-speech-text" });
+          throw Object.assign(
+            new Error("Speech text must contain 1 to 800 characters"),
+            { status: 400, code: "invalid-speech-text" },
+          );
         }
         const audio = await openaiVoice.synthesize(text);
         response.writeHead(200, {
@@ -736,9 +1234,14 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         return;
       }
 
-      if (request.method === "GET" && url.pathname === "/buyer-matches/options") {
-        const facets = typeof store.listingFacets === "function"
-          ? await store.listingFacets() : { districts: [], categories: [], bounds: {} };
+      if (
+        request.method === "GET" &&
+        url.pathname === "/buyer-matches/options"
+      ) {
+        const facets =
+          typeof store.listingFacets === "function"
+            ? await store.listingFacets()
+            : { districts: [], categories: [], bounds: {} };
         return sendJson(response, 200, {
           schemaVersion: "1.0.0",
           transactionTypes: ["buy", "rent"],
@@ -749,21 +1252,29 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         });
       }
 
-      if (request.method === "POST" && url.pathname === "/buyer-matches/search") {
+      if (
+        request.method === "POST" &&
+        url.pathname === "/buyer-matches/search"
+      ) {
         if (typeof store.matchBuyerRequirement !== "function") {
           return sendJson(response, 503, { error: "mongodb-required" });
         }
         const maximumConcurrent = config.search?.maxConcurrent || 4;
         if (activeBuyerSearches >= maximumConcurrent) {
           response.setHeader("Retry-After", "2");
-          return sendJson(response, 503, { error: "buyer-search-busy", message: "Search capacity is busy; retry shortly." });
+          return sendJson(response, 503, {
+            error: "buyer-search-busy",
+            message: "Search capacity is busy; retry shortly.",
+          });
         }
         activeBuyerSearches += 1;
         const searchStartedAt = Date.now();
         try {
           const body = await readJsonBody(request, 64_000);
           assertBuyerCriteriaPrivacy(body);
-          const requirement = normalizeBuyerMatchRequest(body.requirement || body);
+          const requirement = normalizeBuyerMatchRequest(
+            body.requirement || body,
+          );
           const limit = numberParam(body.page?.limit, 30, 1, 50);
           const result = await store.matchBuyerRequirement(requirement, {
             limit,
@@ -771,94 +1282,157 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
             candidateLimit: config.search?.maxCandidates || 500,
             queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
           });
-          logger.info("buyer-match.search", "Buyer requirement search completed", {
-            requestId, elapsedMs: Date.now() - searchStartedAt,
-            total: result.total, evaluated: result.evaluated, returned: result.matches.length,
-            truncated: result.truncated, transactionType: requirement.transactionType,
-            locationCount: requirement.locations.length,
-            requiredAmenityCount: requirement.requiredAmenities.length,
-          });
-          return sendJson(response, 200, {
-          schemaVersion: "1.0.0",
-          generatedAt: new Date().toISOString(),
-          requirement,
-          total: result.total,
-          evaluated: result.evaluated,
-          truncated: result.truncated,
-          nextCursor: result.nextCursor,
-          model: result.model,
-            matches: result.matches.map((row) => ({
-            matchScore: row.matchScore,
-            components: row.components,
-            reasons: row.reasons,
-            marketScore: row.market ? {
-              rank: row.market.rank,
-              recommendation: row.market.recommendation,
-              confidence: row.market.confidence,
-              propertyQuality: row.market.propertyQuality,
-              risk: row.market.risk,
-              band: row.market.band,
-            } : null,
-            listing: externalListing(row.listing),
-            })),
-          }, { maximumBytes: 1_048_576 });
+          logger.info(
+            "buyer-match.search",
+            "Buyer requirement search completed",
+            {
+              requestId,
+              elapsedMs: Date.now() - searchStartedAt,
+              total: result.total,
+              evaluated: result.evaluated,
+              returned: result.matches.length,
+              truncated: result.truncated,
+              transactionType: requirement.transactionType,
+              locationCount: requirement.locations.length,
+              requiredAmenityCount: requirement.requiredAmenities.length,
+            },
+          );
+          return sendJson(
+            response,
+            200,
+            {
+              schemaVersion: "1.0.0",
+              generatedAt: new Date().toISOString(),
+              requirement,
+              total: result.total,
+              evaluated: result.evaluated,
+              truncated: result.truncated,
+              nextCursor: result.nextCursor,
+              model: result.model,
+              matches: result.matches.map((row) => ({
+                matchScore: row.matchScore,
+                components: row.components,
+                reasons: row.reasons,
+                marketScore: row.market
+                  ? {
+                      rank: row.market.rank,
+                      recommendation: row.market.recommendation,
+                      confidence: row.market.confidence,
+                      propertyQuality: row.market.propertyQuality,
+                      risk: row.market.risk,
+                      band: row.market.band,
+                    }
+                  : null,
+                listing: externalListing(row.listing),
+              })),
+            },
+            { maximumBytes: 1_048_576 },
+          );
         } finally {
           activeBuyerSearches -= 1;
         }
       }
 
-      const isDataQualityRequest = url.pathname === "/data-quality-data" || (
-        url.pathname === "/data-quality" && !request.headers.accept?.includes("text/html")
-      );
+      const isDataQualityRequest =
+        url.pathname === "/data-quality-data" ||
+        (url.pathname === "/data-quality" &&
+          !request.headers.accept?.includes("text/html"));
       if (request.method === "GET" && isDataQualityRequest) {
-        const [scoredDocument, scoringReport, databaseMetrics] = await Promise.all([
-          readScoredDocument(), readJson(config.paths.scoringReport, null),
-          typeof store.marketMetrics === "function"
-            ? store.marketMetrics({ queryMaxTimeMs: Math.max(5_000, config.search?.queryMaxTimeMs || 0) }).catch((error) => {
-              logger.warn("market-metrics.unavailable", "Full-database data-quality metrics unavailable; using bounded working set", { error: error.message });
-              return null;
-            }) : null,
-        ]);
-        return sendJson(response, 200, buildDataQualityBaseline({
-          listings: store.getListings(), scoredDocument, scoringReport,
-          workingSet: typeof store.cacheStatus === "function" ? store.cacheStatus() : null,
-          databaseMetrics,
-        }));
+        const [scoredDocument, scoringReport, databaseMetrics] =
+          await Promise.all([
+            readScoredDocument(),
+            readJson(config.paths.scoringReport, null),
+            typeof store.marketMetrics === "function"
+              ? store
+                  .marketMetrics({
+                    queryMaxTimeMs: Math.max(
+                      5_000,
+                      config.search?.queryMaxTimeMs || 0,
+                    ),
+                  })
+                  .catch((error) => {
+                    logger.warn(
+                      "market-metrics.unavailable",
+                      "Full-database data-quality metrics unavailable; using bounded working set",
+                      { error: error.message },
+                    );
+                    return null;
+                  })
+              : null,
+          ]);
+        return sendJson(
+          response,
+          200,
+          buildDataQualityBaseline({
+            listings: store.getListings(),
+            scoredDocument,
+            scoringReport,
+            workingSet:
+              typeof store.cacheStatus === "function"
+                ? store.cacheStatus()
+                : null,
+            databaseMetrics,
+          }),
+        );
       }
 
       if (request.method === "GET" && url.pathname === "/dashboard") {
-        const [analyticsDocument, savedServiceState, scoredDocument, databaseMetrics] = await Promise.all([
+        const [
+          analyticsDocument,
+          savedServiceState,
+          scoredDocument,
+          databaseMetrics,
+        ] = await Promise.all([
           readJson(config.paths.analytics, analytics.publicSnapshot()),
           store.readServiceState(),
           readScoredDocument(),
           typeof store.marketMetrics === "function"
-            ? store.marketMetrics({ queryMaxTimeMs: Math.max(5_000, config.search?.queryMaxTimeMs || 0) }).catch((error) => {
-              logger.warn("market-metrics.unavailable", "Full-database dashboard metrics unavailable; using bounded working set", { error: error.message });
-              return null;
-            }) : null,
+            ? store
+                .marketMetrics({
+                  queryMaxTimeMs: Math.max(
+                    5_000,
+                    config.search?.queryMaxTimeMs || 0,
+                  ),
+                })
+                .catch((error) => {
+                  logger.warn(
+                    "market-metrics.unavailable",
+                    "Full-database dashboard metrics unavailable; using bounded working set",
+                    { error: error.message },
+                  );
+                  return null;
+                })
+            : null,
         ]);
         const liveCrawl = crawler.snapshot();
-        const dashboardCrawl = liveCrawl.status === "idle" && savedServiceState?.crawl
-          ? savedServiceState.crawl
-          : liveCrawl;
-        const sourceRecommendations = Array.isArray(analyticsDocument.recommendations)
+        const dashboardCrawl =
+          liveCrawl.status === "idle" && savedServiceState?.crawl
+            ? savedServiceState.crawl
+            : liveCrawl;
+        const sourceRecommendations = Array.isArray(
+          analyticsDocument.recommendations,
+        )
           ? analyticsDocument.recommendations
           : scoredDocument?.listings
             ? []
             : analytics.recommendations(100);
         if (!scoredDocument?.listings) {
           const analysisCacheKey = [
-            analyticsDocument.generatedAt || analyticsDocument.updatedAt || "unknown",
+            analyticsDocument.generatedAt ||
+              analyticsDocument.updatedAt ||
+              "unknown",
             sourceRecommendations.length,
             Math.floor(Date.now() / 3_600_000),
           ].join(":");
           if (recommendationAnalysisCache.key !== analysisCacheKey) {
             recommendationAnalysisCache = {
               key: analysisCacheKey,
-              value: new Map(sourceRecommendations.map((item) => [
-                item.token,
-                item.components ? item : analytics.analyzeListing(item.token),
-              ])),
+              value: new Map(
+                sourceRecommendations.map((item) => [
+                  item.token,
+                  item.components ? item : analytics.analyzeListing(item.token),
+                ]),
+              ),
             };
           }
         }
@@ -872,17 +1446,26 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           recentEvents: logger.getRecent(40),
           databaseMetrics,
         });
-        const workingSet = typeof store.cacheStatus === "function" ? store.cacheStatus() : {
-          cachedListings: store.getListings().length, totalListings: store.getListings().length,
-          complete: true, authority: "json",
-        };
+        const workingSet =
+          typeof store.cacheStatus === "function"
+            ? store.cacheStatus()
+            : {
+                cachedListings: store.getListings().length,
+                totalListings: store.getListings().length,
+                complete: true,
+                authority: "json",
+              };
         return sendJson(response, 200, {
           ...payload,
           overview: {
             ...payload.overview,
             storedListings: workingSet.totalListings,
             analyzedListings: payload.overview.storedListings,
-            metricsScope: databaseMetrics ? "full-database" : workingSet.complete ? "complete" : "bounded-recent-working-set",
+            metricsScope: databaseMetrics
+              ? "full-database"
+              : workingSet.complete
+                ? "complete"
+                : "bounded-recent-working-set",
           },
           workingSet,
         });
@@ -896,36 +1479,55 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
             message: "Run npm run score inside owj-market-analytics.",
           });
         }
-        const offset = numberParam(url.searchParams.get("offset"), 0, 0, 1_000_000);
+        const offset = numberParam(
+          url.searchParams.get("offset"),
+          0,
+          0,
+          1_000_000,
+        );
         const limit = numberParam(url.searchParams.get("limit"), 100, 1, 500);
-        const query = (url.searchParams.get("query") || "").trim().toLocaleLowerCase("fa");
+        const query = (url.searchParams.get("query") || "")
+          .trim()
+          .toLocaleLowerCase("fa");
         const band = url.searchParams.get("band") || "all";
         const direction = url.searchParams.get("direction") === "asc" ? 1 : -1;
         const sort = url.searchParams.get("sort") || "recommendation";
-        const numericValue = (item) => ({
-          rank: item.rank,
-          recommendation: item.scores.recommendation,
-          dealValue: item.scores.dealValue,
-          modelValue: item.scores.modelValue,
-          nearbyValue: item.scores.nearbyValue,
-          localPosition: item.scores.localPosition,
-          confidence: item.scores.confidence,
-          dataQuality: item.scores.dataQuality,
-          propertyQuality: item.scores.propertyQuality,
-          risk: item.scores.risk,
-          modelDiscountPct: item.valuation.modelDiscountPct,
-          nearbyDiscountPct: item.valuation.nearbyDiscountPct,
-          askingPrice: item.asking.askingPrice,
-        })[sort] ?? item.scores.recommendation;
+        const numericValue = (item) =>
+          ({
+            rank: item.rank,
+            recommendation: item.scores.recommendation,
+            dealValue: item.scores.dealValue,
+            modelValue: item.scores.modelValue,
+            nearbyValue: item.scores.nearbyValue,
+            localPosition: item.scores.localPosition,
+            confidence: item.scores.confidence,
+            dataQuality: item.scores.dataQuality,
+            propertyQuality: item.scores.propertyQuality,
+            risk: item.scores.risk,
+            modelDiscountPct: item.valuation.modelDiscountPct,
+            nearbyDiscountPct: item.valuation.nearbyDiscountPct,
+            askingPrice: item.asking.askingPrice,
+          })[sort] ?? item.scores.recommendation;
         const filtered = document.listings
           .filter((item) => band === "all" || item.scores.band === band)
-          .filter((item) => !query || `${item.title} ${item.token} ${item.neighborhood}`
-            .toLocaleLowerCase("fa").includes(query))
+          .filter(
+            (item) =>
+              !query ||
+              `${item.title} ${item.token} ${item.neighborhood}`
+                .toLocaleLowerCase("fa")
+                .includes(query),
+          )
           .sort((left, right) => {
             if (sort === "listing") {
-              return left.title.localeCompare(right.title, "fa") * direction || left.rank - right.rank;
+              return (
+                left.title.localeCompare(right.title, "fa") * direction ||
+                left.rank - right.rank
+              );
             }
-            return (numericValue(left) - numericValue(right)) * direction || left.rank - right.rank;
+            return (
+              (numericValue(left) - numericValue(right)) * direction ||
+              left.rank - right.rank
+            );
           });
         return sendJson(response, 200, {
           schemaVersion: "1.0.0",
@@ -937,39 +1539,64 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           limit,
           summary: document.summary,
           modelValidation: document.modelValidation,
-          valuationValidation: document.valuationValidation || document.summary?.valuationValidation,
+          valuationValidation:
+            document.valuationValidation ||
+            document.summary?.valuationValidation,
           listings: filtered.slice(offset, offset + limit),
         });
       }
 
-      const scoreDetailMatch = url.pathname.match(/^\/score-details\/([A-Za-z0-9_-]+)$/);
+      const scoreDetailMatch = url.pathname.match(
+        /^\/score-details\/([A-Za-z0-9_-]+)$/,
+      );
       if (request.method === "GET" && scoreDetailMatch) {
         const document = await readScoredDocument();
         if (!document?.listings) {
           return sendJson(response, 404, { error: "scores-not-generated" });
         }
-        const fullListing = typeof store.scoredListingSnapshot === "function"
-          ? await store.scoredListingSnapshot(scoreDetailMatch[1], { modelId: document.source?.modelId })
-          : null;
-        const detail = buildScoreDetail(document, scoreDetailMatch[1], fullListing);
+        const fullListing =
+          typeof store.scoredListingSnapshot === "function"
+            ? await store.scoredListingSnapshot(scoreDetailMatch[1], {
+                modelId: document.source?.modelId,
+              })
+            : null;
+        const detail = buildScoreDetail(
+          document,
+          scoreDetailMatch[1],
+          fullListing,
+        );
         if (detail) {
-          const current = typeof store.publicListing === "function"
-            ? await store.publicListing(scoreDetailMatch[1], { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
-            : typeof store.getListing === "function" ? store.getListing(scoreDetailMatch[1]) : null;
+          const current =
+            typeof store.publicListing === "function"
+              ? await store.publicListing(scoreDetailMatch[1], {
+                  queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
+                })
+              : typeof store.getListing === "function"
+                ? store.getListing(scoreDetailMatch[1])
+                : null;
           if (current) {
             const [annotated] = await annotateListings([current]);
             detail.listingEvidence = {
               ...annotated.listingEvidence,
-              score: describeListingEvidence(current, { ...detail.listing.scores, generatedAt: detail.generatedAt }).score,
+              score: describeListingEvidence(current, {
+                ...detail.listing.scores,
+                generatedAt: detail.generatedAt,
+              }).score,
             };
           } else detail.listingEvidence = { score: { status: "unavailable" } };
         }
         return detail
           ? sendJson(response, 200, detail)
-          : sendJson(response, 404, { error: "scored-listing-not-found", token: scoreDetailMatch[1] });
+          : sendJson(response, 404, {
+              error: "scored-listing-not-found",
+              token: scoreDetailMatch[1],
+            });
       }
 
-      if (request.method === "GET" && url.pathname === "/score-analytics-data") {
+      if (
+        request.method === "GET" &&
+        url.pathname === "/score-analytics-data"
+      ) {
         const [document, report] = await Promise.all([
           readScoredDocument(),
           readJson(config.paths.scoringReport, {}),
@@ -982,106 +1609,175 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
 
       if (request.method === "GET" && url.pathname === "/score-workshop-data") {
         const document = await readScoredDocument();
-        if (!document?.listings) return sendJson(response, 404, { error: "scores-not-generated" });
+        if (!document?.listings)
+          return sendJson(response, 404, { error: "scores-not-generated" });
         return sendJson(response, 200, buildScoringWorkshop(document));
       }
 
       if (request.method === "GET" && url.pathname === "/model-versions") {
-        if (typeof store.queryModelVersions !== "function") return sendJson(response, 503, { error: "mongodb-required" });
+        if (typeof store.queryModelVersions !== "function")
+          return sendJson(response, 503, { error: "mongodb-required" });
         const kind = url.searchParams.get("kind") || undefined;
         const limit = numberParam(url.searchParams.get("limit"), 50, 1, 500);
-        return sendJson(response, 200, { models: await store.queryModelVersions({ kind, limit }) });
+        return sendJson(response, 200, {
+          models: await store.queryModelVersions({ kind, limit }),
+        });
       }
 
       if (request.method === "GET" && url.pathname === "/training-runs") {
-        if (typeof store.queryTrainingRuns !== "function") return sendJson(response, 503, { error: "mongodb-required" });
+        if (typeof store.queryTrainingRuns !== "function")
+          return sendJson(response, 503, { error: "mongodb-required" });
         const limit = numberParam(url.searchParams.get("limit"), 50, 1, 500);
-        return sendJson(response, 200, { runs: await store.queryTrainingRuns({ limit }) });
+        return sendJson(response, 200, {
+          runs: await store.queryTrainingRuns({ limit }),
+        });
       }
 
       if (request.method === "GET" && url.pathname === "/model-drift") {
-        if (typeof store.queryDriftMetrics !== "function") return sendJson(response, 503, { error: "mongodb-required" });
+        if (typeof store.queryDriftMetrics !== "function")
+          return sendJson(response, 503, { error: "mongodb-required" });
         const limit = numberParam(url.searchParams.get("limit"), 50, 1, 500);
-        return sendJson(response, 200, { metrics: await store.queryDriftMetrics({ limit }) });
+        return sendJson(response, 200, {
+          metrics: await store.queryDriftMetrics({ limit }),
+        });
       }
 
-      const modelPromotionMatch = url.pathname.match(/^\/model-versions\/([A-Za-z0-9_-]+)\/promote$/);
+      const modelPromotionMatch = url.pathname.match(
+        /^\/model-versions\/([A-Za-z0-9_-]+)\/promote$/,
+      );
       if (request.method === "POST" && modelPromotionMatch) {
-        if (typeof store.promoteModel !== "function") return sendJson(response, 503, { error: "mongodb-required" });
-        return sendJson(response, 200, { model: await store.promoteModel(modelPromotionMatch[1]) });
+        if (typeof store.promoteModel !== "function")
+          return sendJson(response, 503, { error: "mongodb-required" });
+        return sendJson(response, 200, {
+          model: await store.promoteModel(modelPromotionMatch[1]),
+        });
       }
 
-      if (request.method === "POST" && url.pathname === "/model-versions/rollback") {
-        if (typeof store.rollbackModel !== "function") return sendJson(response, 503, { error: "mongodb-required" });
+      if (
+        request.method === "POST" &&
+        url.pathname === "/model-versions/rollback"
+      ) {
+        if (typeof store.rollbackModel !== "function")
+          return sendJson(response, 503, { error: "mongodb-required" });
         const body = await readJsonBody(request);
-        if (!['batch-price', 'online-ridge'].includes(body.kind)) {
-          throw Object.assign(new Error("kind must be batch-price or online-ridge"), { status: 400 });
+        if (!["batch-price", "online-ridge"].includes(body.kind)) {
+          throw Object.assign(
+            new Error("kind must be batch-price or online-ridge"),
+            { status: 400 },
+          );
         }
-        return sendJson(response, 200, { model: await store.rollbackModel(body.kind) });
+        return sendJson(response, 200, {
+          model: await store.rollbackModel(body.kind),
+        });
       }
 
-      const scoreHistoryMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/score-history$/);
+      const scoreHistoryMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)\/score-history$/,
+      );
       if (request.method === "GET" && scoreHistoryMatch) {
-        if (typeof store.listingScoreHistory !== "function") return sendJson(response, 503, { error: "mongodb-required" });
+        if (typeof store.listingScoreHistory !== "function")
+          return sendJson(response, 503, { error: "mongodb-required" });
         const limit = numberParam(url.searchParams.get("limit"), 50, 1, 500);
         return sendJson(response, 200, {
           token: scoreHistoryMatch[1],
-          scores: await store.listingScoreHistory(scoreHistoryMatch[1], { limit }),
+          scores: await store.listingScoreHistory(scoreHistoryMatch[1], {
+            limit,
+          }),
         });
       }
 
       if (request.method === "GET" && url.pathname === "/scoring-scenarios") {
-        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
-        const scenarios = await scenarioModel.find({ active: true }).sort({ updatedAt: -1 }).lean();
-        return sendJson(response, 200, { scenarios: scenarios.map(plainScenario) });
+        if (!scenarioModel)
+          return sendJson(response, 503, { error: "mongodb-required" });
+        const scenarios = await scenarioModel
+          .find({ active: true })
+          .sort({ updatedAt: -1 })
+          .lean();
+        return sendJson(response, 200, {
+          scenarios: scenarios.map(plainScenario),
+        });
       }
 
       if (request.method === "POST" && url.pathname === "/scoring-scenarios") {
-        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        if (!scenarioModel)
+          return sendJson(response, 503, { error: "mongodb-required" });
         const body = await readJsonBody(request);
-        const scenario = scenarioDocument(body, await store.activeScoringVersion());
+        const scenario = scenarioDocument(
+          body,
+          await store.activeScoringVersion(),
+        );
         const saved = await scenarioModel.create(scenario);
         return sendJson(response, 201, plainScenario(saved));
       }
 
-      const scenarioUpdateMatch = url.pathname.match(/^\/scoring-scenarios\/([A-Za-z0-9_-]+)$/);
+      const scenarioUpdateMatch = url.pathname.match(
+        /^\/scoring-scenarios\/([A-Za-z0-9_-]+)$/,
+      );
       if (request.method === "PUT" && scenarioUpdateMatch) {
-        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        if (!scenarioModel)
+          return sendJson(response, 503, { error: "mongodb-required" });
         const filter = { scenarioId: scenarioUpdateMatch[1], active: true };
         const existing = await scenarioModel.findOne(filter).lean();
-        if (!existing) return sendJson(response, 404, { error: "scenario-not-found" });
+        if (!existing)
+          return sendJson(response, 404, { error: "scenario-not-found" });
         const body = await readJsonBody(request);
-        const scenario = scenarioDocument(body, await store.activeScoringVersion(), plainScenario(existing));
-        const saved = await scenarioModel.findOneAndReplace(filter, scenario, { returnDocument: "after", runValidators: true });
-        if (!saved) return sendJson(response, 404, { error: "scenario-not-found" });
+        const scenario = scenarioDocument(
+          body,
+          await store.activeScoringVersion(),
+          plainScenario(existing),
+        );
+        const saved = await scenarioModel.findOneAndReplace(filter, scenario, {
+          returnDocument: "after",
+          runValidators: true,
+        });
+        if (!saved)
+          return sendJson(response, 404, { error: "scenario-not-found" });
         return sendJson(response, 200, plainScenario(saved));
       }
 
-      const scenarioScoresMatch = url.pathname.match(/^\/scoring-scenarios\/([A-Za-z0-9_-]+)\/scores$/);
+      const scenarioScoresMatch = url.pathname.match(
+        /^\/scoring-scenarios\/([A-Za-z0-9_-]+)\/scores$/,
+      );
       if (request.method === "GET" && scenarioScoresMatch) {
-        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        if (!scenarioModel)
+          return sendJson(response, 503, { error: "mongodb-required" });
         const options = listingQueryOptions(url, config.search?.queryMaxTimeMs);
         const [stored, scoredDocument] = await Promise.all([
-          scenarioModel.findOne({ scenarioId: scenarioScoresMatch[1], active: true }).lean(),
+          scenarioModel
+            .findOne({ scenarioId: scenarioScoresMatch[1], active: true })
+            .lean(),
           readScoredDocument(),
         ]);
-        if (!stored) return sendJson(response, 404, { error: "scenario-not-found" });
-        if (!scoredDocument?.listings) return sendJson(response, 404, { error: "scores-not-generated" });
+        if (!stored)
+          return sendJson(response, 404, { error: "scenario-not-found" });
+        if (!scoredDocument?.listings)
+          return sendJson(response, 404, { error: "scores-not-generated" });
         const calculated = calculateScenario(scoredDocument, stored);
         const { offset, limit } = options;
-        const byToken = new Map(calculated.rows
-          .filter((row) => matchesScoreCriteria(row, options, { scenario: true }))
-          .map((row) => [row.token, row]));
-        const page = await store.queryListings({ ...options, rankedTokens: [...byToken.keys()] });
+        const byToken = new Map(
+          calculated.rows
+            .filter((row) =>
+              matchesScoreCriteria(row, options, { scenario: true }),
+            )
+            .map((row) => [row.token, row]),
+        );
+        const page = await store.queryListings({
+          ...options,
+          rankedTokens: [...byToken.keys()],
+        });
         const scenarioListings = page.listings.map((listing) => {
           const row = byToken.get(listing.token);
           return {
             ...listing,
             scenarioScore: {
-              scenarioId: calculated.scenarioId, scenarioName: calculated.name,
-              rank: row.scenario.rank, recommendation: row.scenario.recommendation,
-              confidence: row.scores.confidence, generatedAt: scoredDocument.generatedAt,
-              band: row.scenario.band, dealValue: row.scenario.dealValue,
+              scenarioId: calculated.scenarioId,
+              scenarioName: calculated.name,
+              rank: row.scenario.rank,
+              recommendation: row.scenario.recommendation,
+              confidence: row.scores.confidence,
+              generatedAt: scoredDocument.generatedAt,
+              band: row.scenario.band,
+              dealValue: row.scenario.dealValue,
               propertyQuality: row.scenario.property.score,
               neighborhoodScore: row.scenario.neighborhoodScore,
               confidenceGate: Number(row.scenario.confidenceGate.toFixed(4)),
@@ -1091,27 +1787,51 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         });
         const listings = await annotateListings(scenarioListings);
         return sendJson(response, 200, {
-          scenario: { scenarioId: calculated.scenarioId, name: calculated.name, description: calculated.description },
-          summary: calculated.summary, total: page.total, offset, limit, listings,
+          scenario: {
+            scenarioId: calculated.scenarioId,
+            name: calculated.name,
+            description: calculated.description,
+          },
+          summary: calculated.summary,
+          total: page.total,
+          offset,
+          limit,
+          listings,
         });
       }
 
-      const listingScenarioScoresMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/scenario-scores$/);
+      const listingScenarioScoresMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)\/scenario-scores$/,
+      );
       if (request.method === "GET" && listingScenarioScoresMatch) {
-        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        if (!scenarioModel)
+          return sendJson(response, 503, { error: "mongodb-required" });
         const scoredDocument = await readScoredDocument();
-        if (!scoredDocument?.listings) return sendJson(response, 404, { error: "scores-not-generated" });
-        const scenarios = await scenarioModel.find({ active: true }).sort({ updatedAt: -1 }).lean();
+        if (!scoredDocument?.listings)
+          return sendJson(response, 404, { error: "scores-not-generated" });
+        const scenarios = await scenarioModel
+          .find({ active: true })
+          .sort({ updatedAt: -1 })
+          .lean();
         const scores = scenarios.flatMap((stored) => {
           const calculated = calculateScenario(scoredDocument, stored);
-          const row = calculated.rows.find((item) => item.token === listingScenarioScoresMatch[1]);
-          return row ? [{
-            scenarioId: calculated.scenarioId, name: calculated.name,
-            rank: row.scenario.rank, recommendation: row.scenario.recommendation,
-            band: row.scenario.band, dealValue: row.scenario.dealValue,
-            propertyQuality: row.scenario.property.score,
-            neighborhoodScore: row.scenario.neighborhoodScore,
-          }] : [];
+          const row = calculated.rows.find(
+            (item) => item.token === listingScenarioScoresMatch[1],
+          );
+          return row
+            ? [
+                {
+                  scenarioId: calculated.scenarioId,
+                  name: calculated.name,
+                  rank: row.scenario.rank,
+                  recommendation: row.scenario.recommendation,
+                  band: row.scenario.band,
+                  dealValue: row.scenario.dealValue,
+                  propertyQuality: row.scenario.property.score,
+                  neighborhoodScore: row.scenario.neighborhoodScore,
+                },
+              ]
+            : [];
         });
         return sendJson(response, 200, { scores });
       }
@@ -1147,13 +1867,19 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           "platform-cooldown": 429,
           "area-job-cooldown": 429,
         };
-        const statusCode = result.started || result.accepted ? 202
-          : result.deduplicated && result.reason === "area-job-already-running" ? 200
-            : statusByReason[result.reason] || 409;
+        const statusCode =
+          result.started || result.accepted
+            ? 202
+            : result.deduplicated &&
+                result.reason === "area-job-already-running"
+              ? 200
+              : statusByReason[result.reason] || 409;
         return sendJson(response, statusCode, result);
       }
 
-      const areaJobMatch = url.pathname.match(/^\/area-crawl-jobs\/([A-Za-z0-9-]+)$/);
+      const areaJobMatch = url.pathname.match(
+        /^\/area-crawl-jobs\/([A-Za-z0-9-]+)$/,
+      );
       if (request.method === "GET" && areaJobMatch) {
         const job = await Promise.resolve(crawler.getAreaJob(areaJobMatch[1]));
         return job
@@ -1163,69 +1889,139 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
 
       if (request.method === "GET" && url.pathname === "/crawl-runs") {
         const limit = numberParam(url.searchParams.get("limit"), 20, 1, 200);
-        const runs = typeof store.queryCrawlRuns === "function" ? await store.queryCrawlRuns({ limit }) : [];
-        return sendJson(response, 200, { schemaVersion: "1.0.0", total: runs.length, runs });
+        const runs =
+          typeof store.queryCrawlRuns === "function"
+            ? await store.queryCrawlRuns({ limit })
+            : [];
+        return sendJson(response, 200, {
+          schemaVersion: "1.0.0",
+          total: runs.length,
+          runs,
+        });
       }
 
       if (request.method === "GET" && url.pathname === "/crawl-coverage") {
         const areas = store.crawlQueue ? await store.crawlQueue.coverage() : [];
         return sendJson(response, 200, {
-          schemaVersion: "1.0.0", storage: store.crawlQueue ? "mongodb" : "legacy-json",
-          configuredAreas: 168, attemptedAreas: areas.filter((area) => area.lastAttemptAt).length, areas,
+          schemaVersion: "1.0.0",
+          storage: store.crawlQueue ? "mongodb" : "legacy-json",
+          configuredAreas: 168,
+          attemptedAreas: areas.filter((area) => area.lastAttemptAt).length,
+          areas,
           note: "Discovery completion is not proof of exhaustive market coverage; inspect stopReason.",
         });
       }
 
       if (request.method === "GET" && url.pathname === "/collection-summary") {
-        if (!store.collectionSummary) return sendJson(response, 503, { error: "mongodb-required" });
-        const since = new Date(url.searchParams.get("since") || Date.now() - 86_400_000);
-        if (!Number.isFinite(since.getTime())) return sendJson(response, 400, { error: "invalid-summary-date" });
-        return sendJson(response, 200, { schemaVersion: "1.0.0", ...await store.collectionSummary(since) });
+        if (!store.collectionSummary)
+          return sendJson(response, 503, { error: "mongodb-required" });
+        const since = new Date(
+          url.searchParams.get("since") || Date.now() - 86_400_000,
+        );
+        if (!Number.isFinite(since.getTime()))
+          return sendJson(response, 400, { error: "invalid-summary-date" });
+        return sendJson(response, 200, {
+          schemaVersion: "1.0.0",
+          ...(await store.collectionSummary(since)),
+        });
       }
 
-      const historyMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/history$/);
+      const historyMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)\/history$/,
+      );
       if (request.method === "GET" && historyMatch) {
         const limit = numberParam(url.searchParams.get("limit"), 50, 1, 100);
         const rawBefore = url.searchParams.get("before");
         const before = rawBefore ? new Date(rawBefore) : null;
-        if (before && !Number.isFinite(before.getTime())) return sendJson(response, 400, { error: "invalid-history-date" });
+        if (before && !Number.isFinite(before.getTime()))
+          return sendJson(response, 400, { error: "invalid-history-date" });
         const [events, observations, propertyLinks] = await Promise.all([
           store.listingHistory(historyMatch[1], { limit, before }),
-          typeof store.listingObservations === "function" ? store.listingObservations(historyMatch[1], { limit, before }) : [],
-          typeof store.propertyLinks === "function" ? store.propertyLinks(historyMatch[1]) : [],
+          typeof store.listingObservations === "function"
+            ? store.listingObservations(historyMatch[1], { limit, before })
+            : [],
+          typeof store.propertyLinks === "function"
+            ? store.propertyLinks(historyMatch[1])
+            : [],
         ]);
         return sendJson(response, 200, {
-          schemaVersion: "1.0.0", token: historyMatch[1], events, observations, propertyLinks,
-          propertyIdentity: propertyLinks.some((link) => link.status === "confirmed") ? "has-verified-links" : "unresolved",
+          schemaVersion: "1.0.0",
+          token: historyMatch[1],
+          events,
+          observations,
+          propertyLinks,
+          propertyIdentity: propertyLinks.some(
+            (link) => link.status === "confirmed",
+          )
+            ? "has-verified-links"
+            : "unresolved",
           note: "New listing events count source advertisements, not verified unique properties. Candidate links are not confirmed reposts.",
         });
       }
 
       if (request.method === "GET" && url.pathname === "/listings") {
         const options = listingQueryOptions(url, config.search?.queryMaxTimeMs);
-        const { offset, limit, districts, area, city, category, advertiserType } = options;
+        const {
+          offset,
+          limit,
+          districts,
+          area,
+          city,
+          category,
+          advertiserType,
+        } = options;
         if (typeof store.queryListings === "function") {
           const result = await store.queryListings(options);
-          return sendJson(response, 200, {
-            schemaVersion: "1.0.0", generatedAt: new Date().toISOString(), total: result.total,
-            offset, limit, hasMore: offset + result.listings.length < result.total,
-            listings: await annotateListings(result.listings),
-          }, { maximumBytes: 1_048_576 });
+          return sendJson(
+            response,
+            200,
+            {
+              schemaVersion: "1.0.0",
+              generatedAt: new Date().toISOString(),
+              total: result.total,
+              offset,
+              limit,
+              hasMore: offset + result.listings.length < result.total,
+              listings: await annotateListings(result.listings),
+            },
+            { maximumBytes: 1_048_576 },
+          );
         }
         const all = store.getListings().filter((listing) => {
-          const matchesDistrict = !districts.length || districts.some((district) =>
-            listing.district === district || listing.neighborhood === district ||
-            listing.crawlPartition?.area?.name === district || listing.crawlPartition?.area?.slug === district ||
-            listing.crawlPartition?.area?.municipalDistricts?.includes(Number(district)));
+          const matchesDistrict =
+            !districts.length ||
+            districts.some(
+              (district) =>
+                listing.district === district ||
+                listing.neighborhood === district ||
+                listing.crawlPartition?.area?.name === district ||
+                listing.crawlPartition?.area?.slug === district ||
+                listing.crawlPartition?.area?.municipalDistricts?.includes(
+                  Number(district),
+                ),
+            );
           const partitionArea = listing.crawlPartition?.area;
-          const matchesArea = !area || [partitionArea?.slug, partitionArea?.name, String(partitionArea?.id)]
-            .filter(Boolean)
-            .includes(area);
-          const matchesCategory = !category ||
+          const matchesArea =
+            !area ||
+            [
+              partitionArea?.slug,
+              partitionArea?.name,
+              String(partitionArea?.id),
+            ]
+              .filter(Boolean)
+              .includes(area);
+          const matchesCategory =
+            !category ||
             listing.crawlPartition?.category === category ||
             listing.subcategory === category;
-          const matchesAdvertiser = !advertiserType || listing.advertiserType === advertiserType;
-          return matchesDistrict && matchesArea && matchesCategory && matchesAdvertiser;
+          const matchesAdvertiser =
+            !advertiserType || listing.advertiserType === advertiserType;
+          return (
+            matchesDistrict &&
+            matchesArea &&
+            matchesCategory &&
+            matchesAdvertiser
+          );
         });
         return sendJson(response, 200, {
           schemaVersion: "1.0.0",
@@ -1233,40 +2029,72 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
           total: all.length,
           offset,
           limit,
-          hasMore: offset + Math.min(limit, Math.max(0, all.length - offset)) < all.length,
+          hasMore:
+            offset + Math.min(limit, Math.max(0, all.length - offset)) <
+            all.length,
           listings: await annotateListings(all.slice(offset, offset + limit)),
         });
       }
 
-      const publicListingMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)$/);
+      const publicListingMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)$/,
+      );
       if (request.method === "GET" && publicListingMatch) {
-        const listing = typeof store.publicListing === "function"
-          ? await store.publicListing(publicListingMatch[1], { queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000 })
-          : store.getListing(publicListingMatch[1]);
+        const listing =
+          typeof store.publicListing === "function"
+            ? await store.publicListing(publicListingMatch[1], {
+                queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
+              })
+            : store.getListing(publicListingMatch[1]);
         return listing
-          ? sendJson(response, 200, (await annotateListings([listing]))[0], { maximumBytes: 1_048_576 })
-          : sendJson(response, 404, { error: "listing-not-found", token: publicListingMatch[1] });
+          ? sendJson(response, 200, (await annotateListings([listing]))[0], {
+              maximumBytes: 1_048_576,
+            })
+          : sendJson(response, 404, {
+              error: "listing-not-found",
+              token: publicListingMatch[1],
+            });
       }
 
-      const refetchListingMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/refetch$/);
+      const refetchListingMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)\/refetch$/,
+      );
       if (request.method === "POST" && refetchListingMatch) {
         try {
           const result = await crawler.refetchListing(refetchListingMatch[1]);
           return result
-            ? sendJson(response, 200, { changed: result.changed, listing: (await annotateListings([result.listing]))[0] })
-            : sendJson(response, 404, { error: "listing-not-found", token: refetchListingMatch[1] });
+            ? sendJson(response, 200, {
+                changed: result.changed,
+                listing: (await annotateListings([result.listing]))[0],
+              })
+            : sendJson(response, 404, {
+                error: "listing-not-found",
+                token: refetchListingMatch[1],
+              });
         } catch (error) {
-          logger.warn("http.listing.refetch.failed", "Manual public listing refetch failed", {
-            token: refetchListingMatch[1], status: error.status ?? null, error: error.message,
+          logger.warn(
+            "http.listing.refetch.failed",
+            "Manual public listing refetch failed",
+            {
+              token: refetchListingMatch[1],
+              status: error.status ?? null,
+              error: error.message,
+            },
+          );
+          return sendJson(response, error.status === 404 ? 404 : 502, {
+            error: "listing-refetch-failed",
+            message: error.message,
           });
-          return sendJson(response, error.status === 404 ? 404 : 502, { error: "listing-refetch-failed", message: error.message });
         }
       }
 
-      const nearbyMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/nearby-places$/);
+      const nearbyMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)\/nearby-places$/,
+      );
       if (request.method === "POST" && nearbyMatch) {
         const listing = store.getListing(nearbyMatch[1]);
-        if (!listing) return sendJson(response, 404, { error: "listing-not-found" });
+        if (!listing)
+          return sendJson(response, 404, { error: "listing-not-found" });
         try {
           const nearbyPlaces = await fetchNearbyPlaces({
             latitude: listing.coordinates?.latitude,
@@ -1275,47 +2103,77 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
             radiusMeters: config.neshanNearbyRadiusMeters,
             resultsPerLayer: config.neshanNearbyResultsPerLayer,
           });
-          const updated = await store.updateNearbyPlaces(listing.token, nearbyPlaces);
-          return sendJson(response, 200, { nearbyPlaces, listing: externalListing(updated) });
+          const updated = await store.updateNearbyPlaces(
+            listing.token,
+            nearbyPlaces,
+          );
+          return sendJson(response, 200, {
+            nearbyPlaces,
+            listing: externalListing(updated),
+          });
         } catch (error) {
-          logger.warn("http.listing.nearby.failed", "Nearby place lookup failed", { token: listing.token, error: error.message });
+          logger.warn(
+            "http.listing.nearby.failed",
+            "Nearby place lookup failed",
+            { token: listing.token, error: error.message },
+          );
           const missingKey = error.code === "missing-api-key";
           return sendJson(response, missingKey ? 503 : 502, {
-            error: missingKey ? "neshan-services-not-configured" : "nearby-place-lookup-failed",
+            error: missingKey
+              ? "neshan-services-not-configured"
+              : "nearby-place-lookup-failed",
             message: error.message,
           });
         }
       }
 
-      const locationMatch = url.pathname.match(/^\/locations(?:\/([a-z0-9-]+))?$/i);
+      const locationMatch = url.pathname.match(
+        /^\/locations(?:\/([a-z0-9-]+))?$/i,
+      );
       if (request.method === "GET" && locationMatch) {
         const scoredDocument = await readScoredDocument();
         const view = buildLocationView({
           identifier: locationMatch[1] || "iran",
           listings: store.getListings(),
           scoredListings: scoredDocument?.listings || [],
-          workingSet: typeof store.cacheStatus === "function" ? store.cacheStatus() : null,
+          workingSet:
+            typeof store.cacheStatus === "function"
+              ? store.cacheStatus()
+              : null,
         });
         return view
           ? sendJson(response, 200, view)
-          : sendJson(response, 404, { error: "location-not-found", identifier: locationMatch[1] });
+          : sendJson(response, 404, {
+              error: "location-not-found",
+              identifier: locationMatch[1],
+            });
       }
 
-      const listingMatch = url.pathname.match(/^\/listings\/([A-Za-z0-9_-]+)\/analysis$/);
+      const listingMatch = url.pathname.match(
+        /^\/listings\/([A-Za-z0-9_-]+)\/analysis$/,
+      );
       if (request.method === "GET" && listingMatch) {
         const analysis = analytics.analyzeListing(listingMatch[1]);
-        if (!analysis) return sendJson(response, 404, { error: "listing-not-found", token: listingMatch[1] });
+        if (!analysis)
+          return sendJson(response, 404, {
+            error: "listing-not-found",
+            token: listingMatch[1],
+          });
         return sendJson(response, 200, analysis);
       }
 
       if (request.method === "GET" && url.pathname === "/areas") {
-        const workingSet = typeof store.cacheStatus === "function" ? store.cacheStatus() : null;
+        const workingSet =
+          typeof store.cacheStatus === "function" ? store.cacheStatus() : null;
         return sendJson(response, 200, {
           schemaVersion: "1.1.0",
           generatedAt: new Date().toISOString(),
           spatialCellSizeMeters: analytics.spatialCellSizeMeters,
           workingSet,
-          metricsScope: workingSet?.complete === false ? "bounded-recent-working-set" : "complete",
+          metricsScope:
+            workingSet?.complete === false
+              ? "bounded-recent-working-set"
+              : "complete",
           areas: analytics.spatialMetrics(),
         });
       }
@@ -1323,35 +2181,47 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
       const areaMatch = url.pathname.match(/^\/areas\/(.+)$/);
       if (request.method === "GET" && areaMatch) {
         const areaId = decodeURIComponent(areaMatch[1]);
-        const workingSet = typeof store.cacheStatus === "function" ? store.cacheStatus() : null;
+        const workingSet =
+          typeof store.cacheStatus === "function" ? store.cacheStatus() : null;
         return sendJson(response, 200, {
           schemaVersion: "1.1.0",
           generatedAt: new Date().toISOString(),
           areaId,
           workingSet,
-          metricsScope: workingSet?.complete === false ? "bounded-recent-working-set" : "complete",
-          metrics: analytics.spatialMetrics().filter((item) => item.area.id === areaId),
+          metricsScope:
+            workingSet?.complete === false
+              ? "bounded-recent-working-set"
+              : "complete",
+          metrics: analytics
+            .spatialMetrics()
+            .filter((item) => item.area.id === areaId),
         });
       }
 
       if (request.method === "GET" && url.pathname === "/recommendations") {
         const limit = numberParam(url.searchParams.get("limit"), 20, 1, 100);
-        const workingSet = typeof store.cacheStatus === "function" ? store.cacheStatus() : null;
+        const workingSet =
+          typeof store.cacheStatus === "function" ? store.cacheStatus() : null;
         return sendJson(response, 200, {
           schemaVersion: "1.0.0",
           generatedAt: new Date().toISOString(),
-          disclaimer: "Experimental market ranking only; not investment advice.",
+          disclaimer:
+            "Experimental market ranking only; not investment advice.",
           workingSet,
-          metricsScope: workingSet?.complete === false ? "bounded-recent-working-set" : "complete",
+          metricsScope:
+            workingSet?.complete === false
+              ? "bounded-recent-working-set"
+              : "complete",
           recommendations: analytics.recommendations(limit),
         });
       }
 
       if (request.method === "GET" && url.pathname === "/analytics") {
-        return sendJson(response, 200, await readJson(
-          config.paths.analytics,
-          analytics.publicSnapshot(),
-        ));
+        return sendJson(
+          response,
+          200,
+          await readJson(config.paths.analytics, analytics.publicSnapshot()),
+        );
       }
 
       if (request.method === "GET" && url.pathname === "/events") {
@@ -1359,23 +2229,64 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         return sendJson(response, 200, { events: logger.getRecent(limit) });
       }
 
-      if (request.method === "GET" && url.pathname === "/schemas/public-listing") {
-        const schema = JSON.parse(await readFile(new URL("../../schemas/public-listing.schema.json", import.meta.url), "utf8"));
+      if (
+        request.method === "GET" &&
+        url.pathname === "/schemas/public-listing"
+      ) {
+        const schema = JSON.parse(
+          await readFile(
+            new URL(
+              "../../schemas/public-listing.schema.json",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
         return sendJson(response, 200, schema);
       }
 
-      if (request.method === "GET" && url.pathname === "/schemas/scoring-ready") {
-        const schema = JSON.parse(await readFile(new URL("../../schemas/scoring-ready.schema.json", import.meta.url), "utf8"));
+      if (
+        request.method === "GET" &&
+        url.pathname === "/schemas/scoring-ready"
+      ) {
+        const schema = JSON.parse(
+          await readFile(
+            new URL("../../schemas/scoring-ready.schema.json", import.meta.url),
+            "utf8",
+          ),
+        );
         return sendJson(response, 200, schema);
       }
 
-      if (request.method === "GET" && url.pathname === "/schemas/scored-listings") {
-        const schema = JSON.parse(await readFile(new URL("../../schemas/scored-listings.schema.json", import.meta.url), "utf8"));
+      if (
+        request.method === "GET" &&
+        url.pathname === "/schemas/scored-listings"
+      ) {
+        const schema = JSON.parse(
+          await readFile(
+            new URL(
+              "../../schemas/scored-listings.schema.json",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
         return sendJson(response, 200, schema);
       }
 
-      if (request.method === "GET" && url.pathname === "/schemas/buyer-match-request") {
-        const schema = JSON.parse(await readFile(new URL("../../schemas/buyer-match-request.schema.json", import.meta.url), "utf8"));
+      if (
+        request.method === "GET" &&
+        url.pathname === "/schemas/buyer-match-request"
+      ) {
+        const schema = JSON.parse(
+          await readFile(
+            new URL(
+              "../../schemas/buyer-match-request.schema.json",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
         return sendJson(response, 200, schema);
       }
 
@@ -1393,13 +2304,18 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         });
       }
 
-      if ((request.method === "GET" || request.method === "HEAD") && PUBLIC_DASHBOARD_FILE.test(url.pathname)) {
+      if (
+        (request.method === "GET" || request.method === "HEAD") &&
+        PUBLIC_DASHBOARD_FILE.test(url.pathname)
+      ) {
         const extension = url.pathname.match(/\.[A-Za-z0-9]+$/)?.[0] || "";
         const sent = await sendStatic(
           response,
           new URL(`../../public${url.pathname}`, import.meta.url),
           STATIC_TYPES[extension] || "application/octet-stream",
-          url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+          url.pathname.startsWith("/assets/")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
         );
         if (sent) return;
       }
@@ -1442,17 +2358,44 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         ],
       });
     } catch (error) {
+      if (originalPath === DIVAR_ACCOUNTS_PATH) {
+        if (error.code === 11000) return sendJson(response, 409, { error: "already-registered" });
+        const status = error.code === "invalid-origin" ? 403
+          : [400, 413].includes(error.status) ? error.status : 503;
+        logger.warn("analytics.numbers.failed", "Number management request failed", { requestId, status });
+        return sendJson(response, status, { error: "number-management-failed", requestId });
+      }
       if (originalPath === "/analytics-push") {
-        const status = [400, 401, 403, 404, 409, 413, 429].includes(error.status) ? error.status : 503;
-        logger.warn("analytics.push.failed", "Market notification request failed", { requestId, status });
+        const status = [400, 401, 403, 404, 409, 413, 429].includes(
+          error.status,
+        )
+          ? error.status
+          : 503;
+        logger.warn(
+          "analytics.push.failed",
+          "Market notification request failed",
+          { requestId, status },
+        );
         return sendJson(response, status, { error: "push-failed", requestId });
       }
-      if (originalPath === DIVAR_CONNECTION_PATH || originalPath === DIVAR_CALLBACK_PATH) {
-        logger.warn("divar.connection.failed", "Divar connection request failed", { requestId });
-        if (error.code === "invalid-origin") return sendJson(response, 403, { error: "invalid-origin" });
-        if (error.status === 400) return sendJson(response, 400, { error: "invalid-json" });
-        if (error.status === 413) return sendJson(response, 413, { error: "request-too-large" });
-        return sendJson(response, 503, { error: "divar-temporarily-unavailable" });
+      if (
+        originalPath === DIVAR_CONNECTION_PATH ||
+        originalPath === DIVAR_CALLBACK_PATH
+      ) {
+        logger.warn(
+          "divar.connection.failed",
+          "Divar connection request failed",
+          { requestId },
+        );
+        if (error.code === "invalid-origin")
+          return sendJson(response, 403, { error: "invalid-origin" });
+        if (error.status === 400)
+          return sendJson(response, 400, { error: "invalid-json" });
+        if (error.status === 413)
+          return sendJson(response, 413, { error: "request-too-large" });
+        return sendJson(response, 503, {
+          error: "divar-temporarily-unavailable",
+        });
       }
       const privateContactFailure = [
         DIVAR_PRIVATE_CONTACT_PATH,
@@ -1461,21 +2404,40 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         DIVAR_PRIVATE_LOOKUP_PATH,
       ].includes(originalPath);
       if (privateContactFailure) {
-        logger.warn("divar.private-contact.failed", "Private Divar contact request failed", {
-          requestId, path: originalPath, reason: contactFailureReason(error),
-          upstreamStatus: Number.isInteger(error.upstreamStatus) ? error.upstreamStatus : null,
-        });
-        if (error.code === "invalid-origin") return sendJson(response, 403, { error: "invalid-origin" });
-        if (error.status === 400) return sendJson(response, 400, { error: "invalid-json" });
-        if (error.status === 413) return sendJson(response, 413, { error: "request-too-large" });
-        if (error.message === "DIVAR_LOGIN_REJECTED") return sendJson(response, 401, { error: "divar-login-rejected" });
-        if (error.message === "DIVAR_CAPTCHA_REQUIRED") return sendJson(response, 409, { error: "divar-captcha-required" });
-        if (error.message === "DIVAR_ACCESS_BLOCKED") return sendJson(response, 429, { error: "divar-access-blocked" });
-        if (error.message === "INVALID_PHONE" || error.message === "INVALID_LOGIN_INPUT"
-          || error.message === "INVALID_CONTACT_INPUT") {
+        logger.warn(
+          "divar.private-contact.failed",
+          "Private Divar contact request failed",
+          {
+            requestId,
+            path: originalPath,
+            reason: contactFailureReason(error),
+            upstreamStatus: Number.isInteger(error.upstreamStatus)
+              ? error.upstreamStatus
+              : null,
+          },
+        );
+        if (error.code === "invalid-origin")
+          return sendJson(response, 403, { error: "invalid-origin" });
+        if (error.status === 400)
+          return sendJson(response, 400, { error: "invalid-json" });
+        if (error.status === 413)
+          return sendJson(response, 413, { error: "request-too-large" });
+        if (error.message === "DIVAR_LOGIN_REJECTED")
+          return sendJson(response, 401, { error: "divar-login-rejected" });
+        if (error.message === "DIVAR_CAPTCHA_REQUIRED")
+          return sendJson(response, 409, { error: "divar-captcha-required" });
+        if (error.message === "DIVAR_ACCESS_BLOCKED")
+          return sendJson(response, 429, { error: "divar-access-blocked" });
+        if (
+          error.message === "INVALID_PHONE" ||
+          error.message === "INVALID_LOGIN_INPUT" ||
+          error.message === "INVALID_CONTACT_INPUT"
+        ) {
           return sendJson(response, 400, { error: "invalid-divar-input" });
         }
-        return sendJson(response, 502, { error: "divar-private-contact-unavailable" });
+        return sendJson(response, 502, {
+          error: "divar-private-contact-unavailable",
+        });
       }
       logger.error("http.failure", "JSON API request failed", {
         requestId,
@@ -1483,10 +2445,17 @@ const divarPrivate = createDivarPrivateContact(config.divar, identity, {
         path: url.pathname,
         error: error.stack || error.message,
       });
-      const errorStatus = Number.isInteger(error.status) && error.status >= 400 && error.status < 600
-        ? error.status : 500;
+      const errorStatus =
+        Number.isInteger(error.status) &&
+        error.status >= 400 &&
+        error.status < 600
+          ? error.status
+          : 500;
       return sendJson(response, errorStatus, {
-        error: errorStatus === 500 ? "internal-error" : error.code || "invalid-request",
+        error:
+          errorStatus === 500
+            ? "internal-error"
+            : error.code || "invalid-request",
         message: errorStatus === 500 ? undefined : error.message,
         requestId,
       });

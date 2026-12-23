@@ -413,6 +413,7 @@ export function injectGlobalCSS() {
 /* Icon: original name-to-SVG mapping preserved. */
 export function Icon({ name, size = 20 }) {
   const paths = {
+    sim: <path d="M5 4a2 2 0 0 1 2-2h7l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2ZM9 11h6v7H9zM9 14h6M12 14v4" />,
     menu: <path d="M3 6h18M3 12h18M3 18h18" />,
     search: <><circle cx="10" cy="10" r="6.5" /><path d="m15 15 6 6" /></>,
     sliders: <><path d="M5 3v8m0 4v6M12 3v2m0 4v12m7-18v12m0 4v2" /><path d="M2 13h6m1-6h6m1 10h6" /></>,
@@ -519,7 +520,12 @@ const NAV_LINKS = [
   { key: "quality", label: "کیفیت داده", href: "/data-quality", icon: "database" },
 ];
 
-function MobileNavigation({ activeKey }) {
+const NUMBER_STATUS = {
+  key: "numbers", label: "وضعیت شماره‌های منبع", mobileLabel: "شماره‌ها",
+  href: "/catalog?tab=numbers", icon: "sim",
+};
+
+function MobileNavigation({ activeKey, links }) {
   const menu = useRef(null);
   const title = useId();
   useEffect(() => {
@@ -530,15 +536,15 @@ function MobileNavigation({ activeKey }) {
   }, []);
   const linkTo = link => (
     <a key={link.key} href={link.href} aria-current={link.key === activeKey ? "page" : undefined}>
-      <Icon name={link.icon} size={19} /><span>{link.label}</span>
+      <Icon name={link.icon} size={19} /><span>{link.mobileLabel || link.label}</span>
     </a>
   );
   return createPortal(<>
     <nav className="market-dock" aria-label="ناوبری اصلی موبایل">
       <div className="market-dock__items">
-        {NAV_LINKS.slice(0, 3).map(linkTo)}
+        {links.slice(0, 3).map(linkTo)}
         <button type="button" aria-haspopup="dialog" aria-controls={title + "-menu"}
-          data-current={NAV_LINKS.slice(3).some(link => link.key === activeKey) || undefined}
+          data-current={links.slice(3).some(link => link.key === activeKey) || undefined}
           onClick={() => menu.current.showModal()}>
           <Icon name="menu" size={19} /><span>بیشتر</span>
         </button>
@@ -549,7 +555,7 @@ function MobileNavigation({ activeKey }) {
         <header><h2 id={title}>بخش‌های بیشتر</h2>
           <button type="button" autoFocus aria-label="بستن منو" onClick={() => menu.current.close()}><Icon name="close" /></button>
         </header>
-        <nav aria-label="بخش‌های بیشتر">{NAV_LINKS.slice(3).map(linkTo)}</nav>
+        <nav aria-label="بخش‌های بیشتر">{links.slice(3).map(linkTo)}</nav>
       </div>
     </dialog>
   </>, document.body);
@@ -560,6 +566,10 @@ export function AppNavigation({ active, className = "" }) {
     injectGlobalCSS();
   }, []);
 
+  const { session, catalogOnly } = useAnalyticsSession();
+  const links = !catalogOnly && session?.scopes?.includes("analytics:admin")
+    ? [NAV_LINKS[0], NUMBER_STATUS, ...NAV_LINKS.slice(1)]
+    : NAV_LINKS;
   const pathname = typeof window === "undefined" ? "/" : window.location.pathname;
   const activeKey = active ?? (
     pathname === "/catalog" || pathname.startsWith("/listing/") ? "listings" :
@@ -582,9 +592,9 @@ export function AppNavigation({ active, className = "" }) {
     <><nav className={`owj-app-header__nav ${className}`.trim()} aria-label="ناوبری اصلی">
       {renderLink(NAV_LINKS[0])}
       <div className="owj-app-header__nav-scroll">
-        {NAV_LINKS.slice(1).map(renderLink)}
+        {links.slice(1).map(renderLink)}
       </div>
-    </nav><MobileNavigation activeKey={activeKey} /></>
+    </nav><MobileNavigation activeKey={activeKey} links={links} /></>
   );
 }
 

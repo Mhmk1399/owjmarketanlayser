@@ -5,6 +5,8 @@ import { createCrawlerControlServer, validateCrawlerControlCredential } from "./
 import { ResourceMonitor } from "./monitoring/resourceMonitor.js";
 import { createLogger } from "./runtime/createLogger.js";
 import { createStore } from "./runtime/createStore.js";
+import { ContactEnrichmentWorker } from "./collector/contactEnrichmentWorker.js";
+
 
 process.chdir(config.serviceRoot);
 if (!config.mongoUri) throw new Error("The split crawler process requires MONGODB_URI");
@@ -24,7 +26,8 @@ const crawler = new PublicCrawler({ config, store, analytics, logger, liveScorin
 const control = createCrawlerControlServer({ crawler, token: config.crawlerControl.token, logger });
 let crawlTimer = null;
 let stopping = false;
-
+const contactWorker = new ContactEnrichmentWorker({ store, logger });
+contactWorker.start();
 async function scheduleCrawls() {
   if (!config.autoCrawl || stopping) return;
   const result = crawler.start();
@@ -45,6 +48,9 @@ async function scheduleCrawls() {
   crawlTimer = setTimeout(() => void scheduleCrawls(), delayMs);
 }
 
+
+
+
 async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
@@ -52,6 +58,7 @@ async function shutdown(signal) {
   logger.warn("service.shutdown", "Crawler shutdown requested", { signal });
   await crawler.stop().catch((error) => logger.error("service.shutdown.crawler", "Crawler shutdown failed", { error: error.message }));
   monitor.stop();
+  contactWorker.stop();
   await new Promise((resolve) => control.close(resolve));
   await store.close();
   await logger.flush();

@@ -70,7 +70,7 @@ export default function AuthGate({ children }) {
             throw Object.assign(new Error("پاسخ ورود با درخواست این مرورگر مطابقت ندارد."), { code: "invalid-authentication-state" });
           }
           sessionStorage.removeItem("owj.analytics.auth");
-          if (/^\/listing\/[a-z\d_-]{1,200}$/i.test(pending.marketTarget || "")) {
+          if (pending.marketTarget === "/catalog?tab=numbers" || /^\/listing\/[a-z\d_-]{1,200}$/i.test(pending.marketTarget || "")) {
             history.replaceState({}, "", pending.marketTarget);
           }
           const response = await fetch("/auth/v1/analytics/session", {
@@ -99,7 +99,8 @@ export default function AuthGate({ children }) {
         started.current = true;
         const verifier = randomVerifier();
         sessionStorage.setItem("owj.analytics.auth", JSON.stringify({
-          state: body.state, verifier, redirectUri: body.redirectUri, marketTarget: window.location.pathname,
+          state: body.state, verifier, redirectUri: body.redirectUri, marketTarget: window.location.pathname === "/catalog" && window.location.search === "?tab=numbers"
+            ? "/catalog?tab=numbers" : window.location.pathname,
         }));
         const codeChallenge = await challenge(verifier);
         if (cancelled) return;

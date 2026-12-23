@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 
+export const DIVAR_ACCOUNTS_PATH = "/api/admin/divar-pool";
+
 const ROLE_RANK = Object.freeze({ consultant: 1, analyst: 2, administrator: 3 });
 
 const ADMIN_MUTATIONS = [
@@ -57,6 +59,9 @@ function matches(entries, method, pathname) {
 }
 
 export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {}) {
+  if (pathname === DIVAR_ACCOUNTS_PATH) {
+    return { audience: "web-admin", role: "administrator", requiredScope: "analytics:admin" };
+  }
   if (pathname.startsWith("/internal/v1/")) return { audience: "service", role: "web-market-read" };
   if (method === "POST" && (pathname === "/listing-assignments/summary" || pathname === "/listing-assignments/assign")) {
     return { audience: "web-staff", role: "consultant", requiredScope: "analytics:catalog" };
@@ -107,7 +112,7 @@ export function authorizeAnalyticsRequest(request, pathname, security = {}) {
     accept: request.headers.accept,
   });
   if (classification.audience === "public") return { ok: true, classification, principal: "public" };
-  if (classification.audience === "web-staff") return { ok: false, status: 401, error: "session-required", classification };
+  if (["web-staff", "web-admin"].includes(classification.audience)) return { ok: false, status: 401, error: "session-required", classification };
 
   const token = bearerToken(request.headers.authorization);
   if (classification.audience === "service") {
@@ -131,7 +136,7 @@ export function authorizeAnalyticsRequest(request, pathname, security = {}) {
 
 export async function authorizeAnalyticsRequestWithIdentity(request, pathname, security = {}, identityAdapter = null, requestId = null) {
   const classification = classifyAnalyticsRequest(request.method, pathname, { accept: request.headers.accept });
-  if (classification.audience === "web-staff" && identityAdapter?.enabled) {
+  if (["web-staff", "web-admin"].includes(classification.audience) && identityAdapter?.enabled) {
     const result = await identityAdapter.authenticate(request, { requiredScope: classification.requiredScope, requestId });
     return { ...result, classification };
   }
