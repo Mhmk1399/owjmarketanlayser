@@ -46,6 +46,11 @@ import {
 } from "../security/divarPrivateContact.js";
 import { getDivarToken } from "../utils/divarUrl.js";
 import { DivarAccount } from "../models/divarAccount.js";
+import {
+  initiateAccountOnboarding,
+  processIncomingSms,
+  manualVerifyOtp,
+} from "../collector/divarPoolManager.js";
 
 // Only log known labels. Errors and provider responses may contain credentials.
 const contactReasons = new Set([
@@ -633,8 +638,13 @@ export function createAnalyticsServer({
     });
 
     try {
-      if (originalPath === "/api/internal/sms-webhook") {
-        return sendJson(response, 404, { error: "not-found" });
+      if (
+        originalPath === "/api/internal/sms-webhook" &&
+        request.method === "POST"
+      ) {
+        const body = await readJsonBody(request, 65_536);
+        const result = await processIncomingSms(body);
+        return sendJson(response, 200, { ok: true, result });
       }
 
       if (originalPath === "/analytics-push") {
@@ -941,46 +951,87 @@ export function createAnalyticsServer({
       if (originalPath === DIVAR_ACCOUNTS_PATH) {
         if (request.method === "GET") {
           const accounts = await DivarAccount.find({})
-            .select("phone status dailyLookups dailyLimit totalLookups lastUsedAt -_id")
+            .select(
+              "phone status dailyLookups dailyLimit totalLookups lastUsedAt -_id",
+            )
             .sort({ createdAt: -1 })
             .lean();
-          const active = accounts.filter((account) => account.status === "active");
+          const active = accounts.filter(
+            (account) => account.status === "active",
+          );
           const stats = {
             total: accounts.length,
             active: active.length,
-            dailyLookups: accounts.reduce((sum, a) => sum + (a.dailyLookups ?? 0), 0),
+            dailyLookups: accounts.reduce(
+              (sum, a) => sum + (a.dailyLookups ?? 0),
+              0,
+            ),
             capacity: active.reduce((sum, a) => sum + (a.dailyLimit ?? 20), 0),
           };
           return sendJson(response, 200, { ok: true, stats, accounts });
         }
+
         if (!["POST", "DELETE"].includes(request.method)) {
           response.setHeader("Allow", "GET, POST, DELETE");
           return sendJson(response, 405, { error: "method-not-allowed" });
         }
+
         identity.validateOrigin(request);
-        if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || "")) {
+        if (
+          !/^application\/json(?:\s*;|$)/i.test(
+            request.headers["content-type"] || "",
+          )
+        ) {
           return sendJson(response, 415, { error: "json-required" });
         }
-        // Keep numbers out of reverse proxy and HTTP request logs.
-        const body = await readJsonBody(request, 1024);
-        if (typeof body?.phone !== "string" || !/^09\d{9}$/.test(body.phone)
-            || Object.keys(body).length !== 1) {
+
+        const body = await readJsonBody(request, 2048);
+        const phone =
+          typeof body?.phone === "string" ? body.phone.trim() : null;
+
+        if (!phone || !/^09\d{9}$/.test(phone)) {
           return sendJson(response, 400, { error: "invalid-phone" });
         }
-        const phone = body.phone;
+
         if (request.method === "POST") {
-          // Local registration never changes the credentials or status of an existing account.
-          const result = await DivarAccount.updateOne(
-            { phone },
-            { $setOnInsert: { phone, status: "unverified", createdAt: new Date(), updatedAt: new Date() } },
-            { upsert: true, runValidators: true, timestamps: false },
-          );
-          if (!result.upsertedCount) return sendJson(response, 409, { error: "already-registered" });
-          return sendJson(response, 201, { ok: true, status: "unverified" });
+          // Manual OTP verification action
+          if (body.action === "verify" && body.code) {
+            try {
+              const res = await manualVerifyOtp(phone, body.code);
+              return sendJson(response, 200, {
+                ok: true,
+                status: "active",
+                res,
+              });
+            } catch (verifyErr) {
+              return sendJson(response, 400, { error: verifyErr.message });
+            }
+          }
+
+          // Trigger Divar Login: sends real SMS and puts account in 'pending_verification'
+          try {
+            await initiateAccountOnboarding(phone);
+            return sendJson(response, 200, {
+              ok: true,
+              status: "pending_verification",
+            });
+          } catch (onboardErr) {
+            logger.warn("divar.onboard.failed", "Divar onboarding failed", {
+              phone,
+              error: onboardErr.message,
+            });
+            return sendJson(response, 502, {
+              error: onboardErr.message || "divar-initiate-failed",
+            });
+          }
         }
-        const result = await DivarAccount.deleteOne({ phone });
-        if (!result.deletedCount) return sendJson(response, 404, { error: "account-not-found" });
-        return sendJson(response, 200, { ok: true });
+
+        if (request.method === "DELETE") {
+          const result = await DivarAccount.deleteOne({ phone });
+          if (!result.deletedCount)
+            return sendJson(response, 404, { error: "account-not-found" });
+          return sendJson(response, 200, { ok: true });
+        }
       }
 
       if (authorization.classification.audience === "web-staff") {
@@ -2359,11 +2410,23 @@ export function createAnalyticsServer({
       });
     } catch (error) {
       if (originalPath === DIVAR_ACCOUNTS_PATH) {
-        if (error.code === 11000) return sendJson(response, 409, { error: "already-registered" });
-        const status = error.code === "invalid-origin" ? 403
-          : [400, 413].includes(error.status) ? error.status : 503;
-        logger.warn("analytics.numbers.failed", "Number management request failed", { requestId, status });
-        return sendJson(response, status, { error: "number-management-failed", requestId });
+        if (error.code === 11000)
+          return sendJson(response, 409, { error: "already-registered" });
+        const status =
+          error.code === "invalid-origin"
+            ? 403
+            : [400, 413].includes(error.status)
+              ? error.status
+              : 503;
+        logger.warn(
+          "analytics.numbers.failed",
+          "Number management request failed",
+          { requestId, status },
+        );
+        return sendJson(response, status, {
+          error: "number-management-failed",
+          requestId,
+        });
       }
       if (originalPath === "/analytics-push") {
         const status = [400, 401, 403, 404, 409, 413, 429].includes(

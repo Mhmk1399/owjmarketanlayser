@@ -12,7 +12,6 @@ export function normalizeDigits(str) {
   if (!str) return '';
   return str.toString()
     .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦ desert'.indexOf(d))
     .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
 }
 
@@ -37,8 +36,7 @@ export function extractDivarOtp(text) {
 }
 
 /**
- * Initiates Divar login for a SIM card.
- * Calls Divar open-initiate-page (Page 0 & Page 1) to send the real SMS OTP.
+ * Initiates Divar login for a SIM. Triggered via Admin Dashboard.
  */
 export async function initiateAccountOnboarding(phone, assignedIp = null) {
   const cleanPhone = normalizeDigits(phone).trim();
@@ -49,7 +47,7 @@ export async function initiateAccountOnboarding(phone, assignedIp = null) {
   const fetcher = createBoundFetcher(assignedIp);
   console.log(`[DivarPool] Initiating login with Divar for ${cleanPhone}...`);
 
-  // Call Divar API to trigger SMS sending
+  // Calls open-initiate-page Page 0 and Page 1
   const session = await beginDivarLogin(cleanPhone, fetcher);
 
   const pendingAuth = {
@@ -72,12 +70,12 @@ export async function initiateAccountOnboarding(phone, assignedIp = null) {
     { upsert: true, new: true }
   );
 
-  console.log(`[DivarPool] Divar initiated successfully for ${cleanPhone}. SMS OTP dispatched.`);
+  console.log(`[DivarPool] OTP request sent for ${cleanPhone}. Waiting for SMS...`);
   return { success: true, message: "OTP sent. Waiting for SMS forwarder webhook." };
 }
 
 /**
- * Processes incoming SMS forwarded from Android app or Webhook.
+ * Called by SMS Forwarder Webhook or manual code submission
  */
 export async function processIncomingSms(payload = {}) {
   const sender = payload.from || payload.sender || payload.source || '';
@@ -101,13 +99,12 @@ export async function processIncomingSms(payload = {}) {
   }
 
   const account = await DivarAccount.findOne(query).sort({ updatedAt: -1 });
-
   if (!account || !account.pendingAuth) {
-    console.warn('[SMS-Webhook] Received OTP, but no Divar account is pending verification.');
+    console.warn('[SMS-Webhook] Received OTP, but no account is in pending_verification status.');
     return { success: false, reason: 'NO_PENDING_ACCOUNT' };
   }
 
-  console.log(`[SMS-Webhook] Completing Divar verification for ${account.phone}...`);
+  console.log(`[SMS-Webhook] Consuming OTP for ${account.phone}...`);
 
   try {
     const fetcher = createBoundFetcher(account.assignedIp);
@@ -118,7 +115,7 @@ export async function processIncomingSms(payload = {}) {
       deviceId: account.pendingAuth.deviceId,
     };
 
-    // Call Divar code consume endpoint
+    // Call Divar authenticate code consume endpoint
     const accessToken = await finishDivarLogin(sessionData, otp, fetcher);
 
     if (accessToken) {
@@ -137,6 +134,36 @@ export async function processIncomingSms(payload = {}) {
     console.error(`[SMS-Webhook] Error finishing Divar login for ${account.phone}:`, err.message);
     return { success: false, error: err.message };
   }
+}
+
+/**
+ * Manually verify with OTP code from UI
+ */
+export async function manualVerifyOtp(phone, otp) {
+  const cleanPhone = normalizeDigits(phone).trim();
+  const cleanOtp = normalizeDigits(otp).trim();
+
+  const account = await DivarAccount.findOne({ phone: cleanPhone, status: 'pending_verification' });
+  if (!account || !account.pendingAuth) {
+    throw new Error('NO_PENDING_SESSION');
+  }
+
+  const fetcher = createBoundFetcher(account.assignedIp);
+  const sessionData = {
+    did: account.pendingAuth.did,
+    cdid: account.pendingAuth.cdid,
+    preAuthSessionId: account.pendingAuth.preAuthSessionId,
+    deviceId: account.pendingAuth.deviceId,
+  };
+
+  const accessToken = await finishDivarLogin(sessionData, cleanOtp, fetcher);
+  account.token = accessToken;
+  account.status = 'active';
+  account.lastVerifiedAt = new Date();
+  account.pendingAuth = undefined;
+  await account.save();
+
+  return { success: true, phone: account.phone };
 }
 
 /**
