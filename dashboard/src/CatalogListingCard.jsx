@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ListingAssignment } from "./ListingAssignment.jsx";
 import { Icon, formatMoney, formatNumber, formatYear } from "./shared.jsx";
-import { amenityLabels, listingPriceRows } from "./listingLabels.js";
+import { amenityLabels, listingPriceRows, listingText, listingTitle } from "./listingLabels.js";
 import "./CatalogListingCard.css";
 import ListingEvidence, { listingAvailabilityLabel } from "./ListingEvidence.jsx";
 import { scoreExplanation } from "./scoreExplanation.js";
@@ -9,15 +9,15 @@ import { scoreExplanation } from "./scoreExplanation.js";
 const readinessLabels = { "scoring-ready": "آماده امتیازدهی", "history-only": "فقط سابقه" };
 const advertiserLabels = { personal: "فایل شخصی", "real-estate-business": "مشاور املاک" };
 
-function ListingCover({ listing, href }) {
+function ListingCover({ listing, href, title }) {
   const photo = listing.images?.[0];
   const [failedUrls, setFailedUrls] = useState([]);
   const src = [photo?.thumbnailUrl, photo?.url].find(url => url && !failedUrls.includes(url));
 
   const count = listing.imageCount ?? listing.images?.length ?? 0;
   return <div className={`file-cover${src ? " file-cover--photo" : ""}`}>
-    {src && <a href={href} tabIndex={-1} aria-label={`مشاهدهٔ ${listing.title || "آگهی"}`}>
-      <img src={src} alt={photo.alt || ""} loading="lazy" decoding="async"
+    {src && <a href={href} tabIndex={-1} aria-label={`مشاهدهٔ ${title}`}>
+      <img src={src} alt={listingText(photo.alt)} loading="lazy" decoding="async"
         onError={() => setFailedUrls(previous => [...previous, src])} />
     </a>}
     <span className="file-photos"><Icon name="photo" size={15} />
@@ -34,6 +34,8 @@ function ListingPrice({ listing }) {
 
 export default function ListingCard({ listing, assignments }) {
   const href = `/listing/${encodeURIComponent(listing.token)}`;
+  const title = listingTitle(listing.title);
+  const description = listingText(listing.description);
   const property = listing.property || {};
   const location = [...new Set([listing.neighborhood, listing.district].filter(Boolean))].join("، ");
   const evidence = listing.listingEvidence;
@@ -50,9 +52,9 @@ export default function ListingCard({ listing, assignments }) {
   return <article className="catalog-card market-file">
     <div className="file-content">
       <div className="file-heading">
-        <ListingCover listing={listing} href={href} />
+        <ListingCover listing={listing} href={href} title={title} />
         <div className="file-heading__text">
-          <h2><a className="file-title" href={href} title={listing.title}>{listing.title || "آگهی بدون عنوان"}</a></h2>
+          <h2><a className="file-title" href={href} title={title}>{title}</a></h2>
           <p className="file-location"><Icon name="location" size={14} /><span>{location || "مکان نامشخص"}</span></p>
           <span className="file-status" data-status={evidence?.availability} title={availability}>{availability}</span>
         </div>
@@ -79,7 +81,7 @@ export default function ListingCard({ listing, assignments }) {
             : scoreEvidence?.status === "not-scored" ? "هنوز برای این فایل امتیازی تولید نشده"
             : "اطلاعات امتیاز در دسترس نیست"}</p>
           <ListingEvidence evidence={evidence} compact />
-          {listing.description && <p className="file-description">{listing.description}</p>}
+          {description && <p className="file-description">{description}</p>}
           <div className="file-tags" aria-label="نوع و ویژگی‌های آگهی">
             {listing.propertyDetails?.propertyType && <span>{listing.propertyDetails.propertyType}</span>}
             <span>{advertiserLabels[listing.advertiserType] || "آگهی‌دهنده نامشخص"}</span>

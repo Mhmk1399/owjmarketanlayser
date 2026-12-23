@@ -1,4 +1,5 @@
 "use client";
+import { listingTitle } from "./listingLabels.js";
 import DynamicSelect from "./DynamicSelect.jsx";
 import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 
@@ -1510,7 +1511,7 @@ export default function ScoringWorkshopPage() {
                     <article className="wk-rank-card" key={row.token}>
                       <div className="wk-rank-card__top">
                         <div className="wk-rank-card__identity">
-                          <a href={`/listing/${row.token}`}>{row.title}</a>
+                          <a href={`/listing/${row.token}`}>{listingTitle(row.title)}</a>
                           <small>{row.neighborhood}</small>
                           <strong>{formatMoney(row.askingPrice)}</strong>
                         </div>
@@ -1626,7 +1627,7 @@ export default function ScoringWorkshopPage() {
                           </td>
                           <td>
                             <a href={`/listing/${row.token}`}>
-                              <b>{row.title}</b>
+                              <b>{listingTitle(row.title)}</b>
                               <small>
                                 {row.neighborhood} ·{" "}
                                 {formatMoney(row.askingPrice)}

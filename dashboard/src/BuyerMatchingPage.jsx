@@ -1,6 +1,6 @@
 import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 import DynamicSelect from "./DynamicSelect.jsx";
-import { categoryLabel } from "./listingLabels.js";
+import { categoryLabel, listingText, listingTitle } from "./listingLabels.js";
 import { useEffect, useMemo, useState } from "react";
 import { AppFooter, AppHeader, formatMoney, Icon, injectGlobalCSS } from "./shared.jsx";
 import { buyerRequirementFromHash, buyerSearchPayload } from "./buyerMatchLink.js";
@@ -59,11 +59,11 @@ function MatchCard({ match, assignments }) {
   const rental = listing.subcategory?.startsWith("rent-") || listing.pricing?.deposit != null || listing.pricing?.rent != null;
   return <article className="buyer-result-card">
     <header className="buyer-result-heading">
-      {showImage && <img className="buyer-result-image" src={imageUrl} alt={image.alt || ""} width="110" height="94"
+      {showImage && <img className="buyer-result-image" src={imageUrl} alt={listingText(image.alt)} width="110" height="94"
         loading="lazy" decoding="async" onError={() => setBrokenImage(imageUrl)} />}
       <div className="buyer-result-identity">
         <small><Icon name="location" size={14} />{listing.neighborhood || "محله نامشخص"}</small>
-        <h2><a href={detailsUrl}>{listing.title || "آگهی بدون عنوان"}</a></h2>
+        <h2><a href={detailsUrl}>{listingTitle(listing.title)}</a></h2>
       </div>
       <div className="buyer-result-score" aria-label={`امتیاز تطبیق ${formatNumber(match.matchScore)} از ۱۰۰`}>
         <strong>{formatNumber(match.matchScore)}</strong><span>تطبیق</span>

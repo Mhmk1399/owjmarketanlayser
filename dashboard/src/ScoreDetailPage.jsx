@@ -1,3 +1,4 @@
+import { listingTitle } from "./listingLabels.js";
 import { useEffect, useState } from "react";
 import { scoreExplanation } from "./scoreExplanation.js";
 import { SortableTh, TableTools, useTableView } from "./tableTools.jsx";
@@ -700,9 +701,7 @@ function Comparables({ item }) {
                   >
                     <td style={tdStyle}>
                       <a
-                        href={row.url}
-                        target="_blank"
-                        rel="noreferrer"
+                        href={`/listing/${encodeURIComponent(row.token)}`}
                         style={{
                           textDecoration: "none",
                           display: "flex",
@@ -718,7 +717,7 @@ function Comparables({ item }) {
                             color: T.text,
                           }}
                         >
-                          {row.title}
+                          {listingTitle(row.title)}
                         </strong>
                         <small
                           dir="auto"
@@ -998,7 +997,7 @@ export default function ScoreDetailPage({ token }) {
                 letterSpacing: -0.5,
               }}
             >
-              {item.title}
+              {listingTitle(item.title)}
             </h1>
             <p
               dir="auto"
@@ -1021,9 +1020,7 @@ export default function ScoreDetailPage({ token }) {
               }}
             >
               <a
-                href={item.url}
-                target="_blank"
-                rel="noreferrer"
+                href={`/listing/${encodeURIComponent(item.token)}`}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -1049,8 +1046,8 @@ export default function ScoreDetailPage({ token }) {
                   e.currentTarget.style.boxShadow = `0 4px 16px ${T.primaryGlow}`;
                 }}
               >
-                مشاهده آگهی اصلی در دیوار
-                <Icon name="external" size={17} />
+                جزئیات آگهی
+                <Icon name="back" size={17} />
               </a>
               <span
                 style={{

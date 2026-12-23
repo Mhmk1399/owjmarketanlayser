@@ -11,22 +11,22 @@ const endpoints = {
 
 const messages = {
   "rate-limited": "تعداد درخواست‌ها زیاد است. یک دقیقه دیگر تلاش کنید.",
-  loading: "در حال بررسی اتصال به دیوار…",
-  unavailable: "اتصال حساب دیوار برای این سامانه فعال نیست.",
-  disconnected: "حساب دیوار متصل نیست.",
-  connected: "حساب دیوار متصل است.",
-  expired: "اتصال حساب دیوار منقضی شده است. دوباره حساب را متصل کنید.",
+  loading: "در حال بررسی دسترسی به شماره تماس…",
+  unavailable: "نمایش شماره تماس در این سامانه فعال نیست.",
+  disconnected: "برای مشاهده شماره تماس، حساب خود را متصل کنید.",
+  connected: "حساب متصل است.",
+  expired: "مهلت اتصال تمام شده است. دوباره حساب خود را متصل کنید.",
   "sign-in-required": "نشست منقضی شده است. صفحه را بازخوانی کنید.",
-  "permission-denied": "مجوز استفاده از تماس دیوار تأیید نشد.",
-  "temporary-failure": "بررسی یا تغییر اتصال دیوار ممکن نشد. دوباره تلاش کنید.",
-  "captcha-required": "دیوار درخواست تأیید امنیتی دارد. بعد از تکمیل آن دوباره تلاش کنید.",
-  "access-blocked": "دسترسی دیوار فعلاً مسدود است. کمی بعد دوباره تلاش کنید.",
-  "login-rejected": "ورود دیوار تأیید نشد. شماره یا کد را بررسی کنید.",
+  "permission-denied": "اجازه مشاهده شماره تماس را ندارید.",
+  "temporary-failure": "بررسی وضعیت اتصال ممکن نشد. دوباره تلاش کنید.",
+  "captcha-required": "تأیید امنیتی لازم است. پس از تکمیل آن دوباره تلاش کنید.",
+  "access-blocked": "دسترسی موقتاً محدود شده است. کمی بعد دوباره تلاش کنید.",
+  "login-rejected": "ورود تأیید نشد. شماره یا کد را بررسی کنید.",
   "verification-expired": "مهلت کد ورود تمام شده است. دوباره شماره را وارد کنید.",
   "invalid-phone": "شماره موبایل باید با ۰۹ شروع شود و ۱۱ رقم داشته باشد.",
   "invalid-code": "کد تایید باید بین ۴ تا ۸ رقم باشد.",
   "listing-not-found": "این آگهی در سامانه پیدا نشد.",
-  "not-connected": "ابتدا حساب دیوار را متصل کنید.",
+  "not-connected": "ابتدا حساب خود را متصل کنید.",
 };
 
 function errorStatus(status, code) {
@@ -82,7 +82,7 @@ async function privateContactRequest(route, method, body = null, signal) {
   return value;
 }
 
-export default function DivarConnection({ token, listingUrl }) {
+export default function DivarConnection({ token }) {
   const [connection, setConnection] = useState({ status: "loading" });
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -184,7 +184,6 @@ export default function DivarConnection({ token, listingUrl }) {
         setConnection(result);
         setMode(null);
         setContactPhone(null);
-        setNotice("اتصال حساب دیوار انجام شد.");
       } else {
         showFailure(result);
       }
@@ -244,7 +243,7 @@ export default function DivarConnection({ token, listingUrl }) {
     !["loading", "unavailable", "sign-in-required", "temporary-failure", "permission-denied"].includes(status);
 
   return (
-    <section className="owj-divar-connection" aria-label="تماس در دیوار" data-status={status}>
+    <section className="owj-divar-connection" aria-label="اطلاعات تماس آگهی‌دهنده" data-status={status}>
       <div className="owj-divar-connection__summary">
         <svg className="owj-divar-connection__book" viewBox="0 0 48 48" aria-hidden="true">
           <rect x="11" y="6" width="28" height="36" rx="6" fill="currentColor" opacity=".14" transform="rotate(10 25 24)" />
@@ -284,7 +283,6 @@ export default function DivarConnection({ token, listingUrl }) {
           </button>
         )}
 
-        {/* Case 2: Not Connected -> Show ONLY 'اتصال حساب دیوار' */}
         {canConnect && (
           <button
             type="button"
@@ -295,7 +293,7 @@ export default function DivarConnection({ token, listingUrl }) {
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19" />
             </svg>
-            اتصال حساب دیوار
+            اتصال حساب
           </button>
         )}
 
@@ -333,13 +331,20 @@ export default function DivarConnection({ token, listingUrl }) {
         )}
       </div>
 
+      {mode && (
+        <p id="contact-account-notice" className="owj-divar-connection__notice">
+          با تأیید کد، حساب   شما برای مشاهدهٔ شمارهٔ آگهی‌دهنده به این سامانه متصل می‌شود.
+        </p>
+      )}
+
       {/* Step 1: Phone input */}
       {mode === "phone" && (
         <form className="owj-divar-connection__form" onSubmit={submitPhone} noValidate>
-          <label htmlFor="divar-private-phone">شماره موبایل حساب دیوار</label>
+          <label htmlFor="divar-private-phone">شماره موبایل  </label>
           <input
             ref={phoneRef}
             id="divar-private-phone"
+            aria-describedby="contact-account-notice"
             name="phone"
             type="tel"
             inputMode="tel"
@@ -368,10 +373,11 @@ export default function DivarConnection({ token, listingUrl }) {
       {/* Step 2: OTP input */}
       {mode === "otp" && (
         <form className="owj-divar-connection__form" onSubmit={submitCode} noValidate>
-          <label htmlFor="divar-private-code">کد تایید پیامک‌شده</label>
+          <label htmlFor="divar-private-code">کد تایید ورود به حساب </label>
           <input
             ref={codeRef}
             id="divar-private-code"
+            aria-describedby="contact-account-notice"
             name="code"
             type="text"
             inputMode="numeric"

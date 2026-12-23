@@ -140,6 +140,13 @@
   color: var(--owj-brand-primary);
 }
 
+.owj-divar-connection__notice {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: .875rem;
+  line-height: 1.8;
+}
+
 .owj-divar-connection__form {
   grid-column: 1 / -1;
   display: grid;

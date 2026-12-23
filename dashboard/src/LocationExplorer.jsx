@@ -1,4 +1,5 @@
 "use client";
+import { listingTitle } from "./listingLabels.js";
 import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -943,8 +944,7 @@ export default function LocationExplorer({ slug = "iran" }) {
                 </span>
                 <h1>{persianDigits(data.node.name)}</h1>
                 <p>
-                  کاوش آگهی‌ها بر پایه سلسله‌مراتب رسمی دیوار، از استان و شهر تا
-                  محله.
+                  برای دیدن آگهی‌های هر محله، استان و شهر را انتخاب کنید.
                 </p>
               </div>
               {data.node.slug !== "tehran" && (
@@ -1105,7 +1105,7 @@ export default function LocationExplorer({ slug = "iran" }) {
                       href={`/listing/${item.token}`}
                     >
                       <div className="location-listing__main">
-                        <h3>{persianDigits(item.title)}</h3>
+                        <h3>{persianDigits(listingTitle(item.title))}</h3>
                         <p>
                           <Icon name="location" size={14} />
                           {persianDigits(

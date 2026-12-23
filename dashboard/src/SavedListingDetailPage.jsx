@@ -16,7 +16,6 @@ import ListingImageGallery from "./ListingImageGallery.jsx";
 import ListingDecisionSummary from "./ListingDecisionSummary.jsx";
 import ListingEvidence from "./ListingEvidence.jsx";
 import DivarConnection from "./DivarConnection.jsx";
-import { canonicalizeDivarUrl } from "../../src/utils/divarUrl.js";
 import { describeListingEvidence } from "../../src/api/listingEvidence.js";
 import { scoreExplanation } from "./scoreExplanation.js";
 
@@ -26,7 +25,7 @@ const advertiserLabels = {
   unknown: "نامشخص",
 };
 
-import { amenityLabels, listingPriceRows } from "./listingLabels.js";
+import { amenityLabels, listingPriceRows, listingText, listingTitle } from "./listingLabels.js";
 
 const detailLabels = {
   deedType: "نوع سند",
@@ -311,8 +310,8 @@ const DETAIL_CSS = `
   margin-bottom: 6px;
   border-bottom: 1px solid ${T.borderMed};
 }
-.owj-detail-page .saved-detail-price > a,
 .owj-detail-page .saved-detail-price > button {
+  margin-top: 0;
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -326,17 +325,7 @@ const DETAIL_CSS = `
   cursor: pointer;
   font-size: 12px;
   font-weight: 800;
-  transition: background .18s ease, border-color .18s ease, transform .18s ease;
-}
-.owj-detail-page .saved-detail-price > a {
-  order: 0;
-  background: ${T.primary};
-  border: 1px solid ${T.primary};
-  color: #fff;
-}
-.owj-detail-page .saved-detail-price > a:hover { background: ${T.primaryLight}; transform: translateY(-1px); }
-.owj-detail-page .saved-detail-price > button {
-  order: 1;
+  transition: background .18s ease, border-color .18s ease;
   background: ${T.surface};
   border: 1px solid ${T.borderLight};
   color: ${T.text};
@@ -850,7 +839,11 @@ const DETAIL_CSS = `
   border-radius: 16px;
 }
 .owj-detail-page .saved-detail-main > .listing-evidence { margin-bottom: 16px; }
-.owj-detail-page .saved-detail-price > :is(a, button) { margin-top: 0; }
+.owj-detail-page .saved-detail-price:not(:has(button)) > small {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
 @media (max-width: 900px) {
   .owj-detail-page .saved-detail-hero,
   .owj-detail-page .saved-detail-grid,
@@ -889,21 +882,14 @@ const DETAIL_CSS = `
     font-size: 11px;
   }
   .owj-detail-page .saved-detail-price {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding: 12px;
-    gap: 6px 8px;
+    gap: 6px;
     border-radius: 14px;
-    align-items: center;
-  }
-  .owj-detail-page .saved-detail-price > :is(span, strong, small, p),
-  .owj-detail-page .saved-detail-price:not(:has(button)) > a {
-    grid-column: 1 / -1;
   }
   .owj-detail-page .saved-detail-price > strong { font-size: 20px; line-height: 1.45; }
   .owj-detail-page .saved-detail-price > small { padding-bottom: 8px; margin-bottom: 4px; }
-  .owj-detail-page .saved-detail-price > :is(a, button) {
-    height: 100%; min-height: 44px; padding: 6px; gap: 5px; font-size: 12px;
+  .owj-detail-page .saved-detail-price > button {
+    min-height: 44px; padding: 6px; gap: 5px; font-size: 12px;
   }
   .owj-detail-page .saved-detail-price svg { flex: none; }
   .owj-detail-page .saved-panel { padding: 15px; border-radius: 16px; }
@@ -923,7 +909,6 @@ const DETAIL_CSS = `
 }
 @media (max-width: 360px) {
   .owj-detail-page .saved-detail-hero, .owj-detail-page .saved-panel { padding: 12px; }
-  .owj-detail-page .saved-detail-price { grid-template-columns: minmax(0,1fr); }
 }
 `;
 
@@ -1162,6 +1147,7 @@ export default function SavedListingDetailPage({ token }) {
     );
 
   const property = listing.property || {};
+  const title = listingTitle(listing.title);
   const pricing = listing.pricing || {};
   const [[primaryLabel, primaryPrice], [secondaryLabel, secondaryPrice]] = listingPriceRows(listing);
   const scoreFacts = scoreDetail?.listing?.scores;
@@ -1177,11 +1163,6 @@ export default function SavedListingDetailPage({ token }) {
       ? scoreDetail.listing
       : null;
   const formula = scored?.formula;
-
-  // Always resolve a clean, guaranteed Divar URL
-  const divarUrl = listing.url
-    ? canonicalizeDivarUrl(listing.url)
-    : `https://divar.ir/v/${token}`;
 
   return (
     <div className="owj-detail-page" dir="rtl">
@@ -1225,10 +1206,10 @@ export default function SavedListingDetailPage({ token }) {
                   </span>
                 ))}
             </div>
-            <h1>{persianText(listing.title)}</h1>
+            <h1>{persianText(title)}</h1>
             <ListingDescription
               key={listing.token}
-              description={listing.description}
+              description={listingText(listing.description)}
             />
             <div
               className="saved-detail-highlights"
@@ -1257,20 +1238,15 @@ export default function SavedListingDetailPage({ token }) {
                 {refetching ? "در حال دریافت…" : "دریافت دوباره جزئیات"}
               </button>
             )}
-            <a href={divarUrl} target="_blank" rel="noreferrer">
-              مشاهده در دیوار <Icon name="external" size={16} />
-            </a>
             <p className="saved-refetch-status" aria-live="polite">
               {persianText(refetchStatus)}
             </p>
           </aside>
         </header>
 
-        {/* The Divar Connection and Contact Section is unconditionally mounted here */}
         <DivarConnection
           key={`${session?.subject || "anonymous"}:${token}`}
           token={token}
-          listingUrl={divarUrl}
         />
 
         <ListingAssignment
@@ -1304,7 +1280,7 @@ export default function SavedListingDetailPage({ token }) {
         <ListingImageGallery
           key={listing.token}
           images={listing.images}
-          title={listing.title}
+          title={title}
         />
 
         <nav
@@ -1448,7 +1424,7 @@ export default function SavedListingDetailPage({ token }) {
                     <div className="comparable-identity">
                       <span>{persianText(item.neighborhood)}</span>
                       <a href={`/listing/${item.token}`}>
-                        {persianText(item.title)}
+                        {persianText(listingTitle(item.title))}
                       </a>
                       <small>
                         {formatNumber(item.area)} متر ·{" "}
@@ -1588,9 +1564,9 @@ export default function SavedListingDetailPage({ token }) {
               )}
             </strong>
             <p>
-              ابتدا برچسب عمومی دیوار بررسی می‌شود و سپس زبان توضیحات آگهی، با
-              محافظت در برابر عبارت‌هایی مانند «املاک تماس نگیرد». هیچ اطلاعات
-              تماسی در این طبقه‌بندی ذخیره نمی‌شود.
+              نوع آگهی‌دهنده از روی برچسب و متن آگهی تشخیص داده می‌شود.
+              عبارت‌هایی مثل «املاک تماس نگیرد» به‌تنهایی نشانهٔ مشاور بودن نیستند.
+              در این طبقه‌بندی اطلاعات تماس ذخیره نمی‌شود.
             </p>
           </section>
 

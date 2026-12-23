@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listingText } from "./listingLabels.js";
 import { Icon, formatNumber } from "./shared.jsx";
 import {
   nextGalleryIndex,
@@ -75,7 +76,7 @@ export default function ListingImageGallery({ images, title }) {
       previous[url] ? previous : { ...previous, [url]: true },
     );
   const imageAlt = (image, imageIndex) =>
-    image.alt || `تصویر ${formatNumber(imageIndex + 1)} ${title || "آگهی"}`;
+    listingText(image.alt) || `تصویر ${formatNumber(imageIndex + 1)} ${title || "آگهی"}`;
 
   if (!current) return null;
 

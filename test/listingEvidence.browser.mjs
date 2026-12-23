@@ -19,13 +19,18 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
+async function assertInternalListingView(page) {
+  assert.doesNotMatch(await page.locator("body").innerText(), /دیوار|ديوار|divar/i);
+  assert.equal(await page.locator('a[href*="divar.ir" i], [aria-label*="دیوار"], [title*="دیوار"]').count(), 0);
+}
+
 let browser;
 try {
   browser = await chromium.launch({ headless: true, timeout: 20_000 });
   for (const width of [320, 390, 1280]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const now = new Date().toISOString();
-    const listing = { token: "sample", url: "https://divar.ir/v/sample", title: "فایل نمونه", neighborhood: "ونک", lifecycle: { status: "active", detailFetchedAt: now }, property: { area: 80, rooms: 2 }, pricing: { price: 100 }, amenities: {}, images: [], quality: { outcome: "scoring-ready" }, listingEvidence: { availability: "needs-review", lastDetailCheckAt: now, lastObservedChangeAt: null, lastSeenAt: now, run: { completeness: "partial", failedDetails: 1 }, score: { status: "stale", recommendation: 78, confidence: 55, generatedAt: now } } };
+    const listing = { token: "sample", url: "https://divar.ir/v/sample", title: "فایل نمونه | دیوار", description: "فایل نوساز https://divar.ir/v/sample", neighborhood: "ونک", lifecycle: { status: "active", detailFetchedAt: now }, property: { area: 80, rooms: 2 }, pricing: { price: 100 }, amenities: {}, images: [], quality: { outcome: "scoring-ready" }, listingEvidence: { availability: "needs-review", lastDetailCheckAt: now, lastObservedChangeAt: null, lastSeenAt: now, run: { completeness: "partial", failedDetails: 1 }, score: { status: "stale", recommendation: 78, confidence: 55, generatedAt: now } } };
     const rental = { ...listing, token: "rental", title: "آپارتمان اجاره‌ای با امکانات کامل و دسترسی مناسب به حمل‌ونقل عمومی در محله ونک", pricing: { deposit: 800000000, rent: 20000000 }, description: "توضیحات ملک ".repeat(20) };
     let divarStatus = width === 320 ? "unavailable" : "disconnected";
     await page.context().route("**/*", (route) => {
@@ -73,12 +78,14 @@ try {
     assert.equal(await cards.nth(1).evaluate(item => item.offsetHeight), heights[1]);
     assert.ok(await page.getByText(/ناقص/).count());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `catalog overflow at ${width}`);
+    await assertInternalListingView(page);
     await page.goto(`${base}/listing/sample`, { waitUntil: "domcontentloaded" });
     await page.getByText("فایل نمونه").first().waitFor({ timeout: 20_000 });
     assert.ok(await page.getByText("آخرین تغییر مشاهده‌شده").count());
-    const divar = page.getByRole("region", { name: "تماس در دیوار" });
+    const divar = page.getByRole("region", { name: "اطلاعات تماس آگهی‌دهنده" });
     const price = page.locator(".saved-detail-price");
-    assert.equal(await price.getByRole("link", { name: "مشاهده در دیوار" }).getAttribute("href"), listing.url);
+    await assertInternalListingView(page);
+    assert.equal(await price.getByRole("link").count(), 0);
     if (width <= 390) {
       const titleBox = await page.locator(".saved-detail-hero h1").boundingBox();
       assert.ok(titleBox.width >= width * 0.7, `narrow title at ${width}`);
@@ -86,27 +93,32 @@ try {
     }
     await divar.getByRole("heading", { name: "اطلاعات تماس آگهی‌دهنده" }).waitFor();
     if (width === 320) {
-      await divar.getByText("اتصال حساب دیوار برای این سامانه فعال نیست.").waitFor();
+      await divar.getByText("نمایش شماره تماس در این سامانه فعال نیست.").waitFor();
       assert.equal(await divar.getByRole("button").count(), 0);
     } else if (width === 390) {
-      await divar.getByRole("button", { name: "اتصال حساب دیوار" }).click();
+      await divar.getByRole("button", { name: "اتصال حساب" }).click();
+      await divar.getByText(/حساب دیوار شما/).waitFor();
       await divar.getByLabel("شماره موبایل").fill("09120000000");
       await divar.getByRole("button", { name: "ارسال کد تایید" }).click();
+      await divar.getByText(/حساب دیوار شما/).waitFor();
       await divar.getByLabel("کد تایید").fill("123456");
       await divar.getByRole("button", { name: "تایید و اتصال" }).click();
-      await divar.getByText("حساب دیوار متصل است.").waitFor();
+      await divar.getByText("حساب متصل است.").waitFor();
       await divar.getByRole("button", { name: "مشاهده شماره تماس" }).click();
       assert.equal(await divar.getByRole("link", { name: "۰۹۱۲۰۰۰۰۰۰۰" }).getAttribute("href"), "tel:09120000000");
     } else {
-      await divar.getByRole("button", { name: "اتصال حساب دیوار" }).click();
+      await divar.getByRole("button", { name: "اتصال حساب" }).click();
+      await divar.getByText(/حساب دیوار شما/).waitFor();
       await divar.getByLabel("شماره موبایل").fill("09120000000");
       await divar.getByRole("button", { name: "ارسال کد تایید" }).click();
+      await divar.getByText(/حساب دیوار شما/).waitFor();
       await divar.getByLabel("کد تایید").fill("123456");
       await divar.getByRole("button", { name: "تایید و اتصال" }).click();
-      await divar.getByText("حساب دیوار متصل است.").waitFor();
+      await divar.getByText("حساب متصل است.").waitFor();
       await divar.getByRole("button", { name: "قطع اتصال" }).click();
-      await divar.getByText("حساب دیوار متصل نیست.").waitFor();
+      await divar.getByText("برای مشاهده شماره تماس، حساب خود را متصل کنید.").waitFor();
     }
+    await assertInternalListingView(page);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `detail overflow at ${width}`);
     await page.close();
   }

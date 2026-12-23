@@ -1,4 +1,5 @@
 "use client";
+import { listingTitle } from "./listingLabels.js";
 import DynamicSelect from "./DynamicSelect.jsx";
 import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
 
@@ -1237,9 +1238,7 @@ function AreaCoverage({ data }) {
                 >
                   <td data-label="منطقه" style={tdBase}>
                     <a
-                      href={area.url || "#"}
-                      target="_blank"
-                      rel="noreferrer"
+                      href={`/catalog?district=${encodeURIComponent(area.name || area.slug)}`}
                       style={{
                         textDecoration: "none",
                         display: "flex",
@@ -1895,7 +1894,7 @@ function Recommendations({ data }) {
                         dir="auto"
                         style={{ fontWeight: 700, color: T.text, fontSize: 13 }}
                       >
-                        {toPersianDigits(item.title || item.token)}
+                        {toPersianDigits(listingTitle(item.title))}
                       </strong>
                       <span
                         dir="auto"
@@ -2017,7 +2016,7 @@ function Recommendations({ data }) {
               <summary>
                 <span>
                   <strong dir="auto">
-                    {toPersianDigits(item.title || item.token)}
+                    {toPersianDigits(listingTitle(item.title))}
                   </strong>
                   <small>
                     {toPersianDigits(item.neighborhood || "منطقه نامشخص")} ·{" "}
@@ -2140,6 +2139,13 @@ function Recommendations({ data }) {
 }
 
 /* ──────────────────────── EventStream ──────────────────────── */
+const eventLabels = new Map([
+  ["divar.private-contact.empty", ["شماره تماس", "شماره قابل استفاده‌ای برای این آگهی دریافت نشد."]],
+  ["divar.private-contact.failed", ["شماره تماس", "دریافت اطلاعات تماس ممکن نشد."]],
+  ["divar.connection.failed", ["اتصال حساب", "بررسی اتصال حساب ناموفق بود."]],
+  ["crawl.area-queue.load", ["فهرست محله‌ها", "در حال دریافت فهرست محله‌های تهران"]],
+]);
+
 function EventStream({ events }) {
   const panelStyle = {
     background: T.surface,
@@ -2208,7 +2214,7 @@ function EventStream({ events }) {
                 fontSize: 13,
               }}
             >
-              {toPersianDigits(event.event)}
+              {toPersianDigits(eventLabels.get(event.event)?.[0] ?? event.event)}
             </strong>
             <span
               className="owj-event-message"
@@ -2221,7 +2227,7 @@ function EventStream({ events }) {
                 fontSize: 13,
               }}
             >
-              {toPersianDigits(event.message)}
+              {toPersianDigits(eventLabels.get(event.event)?.[1] ?? event.message)}
             </span>
           </div>
         ))}
