@@ -639,7 +639,7 @@ export function createAnalyticsServer({
 
     try {
       if (
-        originalPath === "/api/internal/sms-webhook" &&
+        originalPath === "/api/sms-webhook" &&
         request.method === "POST"
       ) {
         const body = await readJsonBody(request, 65_536);

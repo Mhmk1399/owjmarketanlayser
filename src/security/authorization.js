@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 
 export const DIVAR_ACCOUNTS_PATH = "/api/admin/divar-pool";
-export const SMS_WEBHOOK_PATH = "/api/internal/sms-webhook";
+export const SMS_WEBHOOK_PATH = "/api/sms-webhook";
 
 const ROLE_RANK = Object.freeze({ consultant: 1, analyst: 2, administrator: 3 });
 
@@ -41,7 +41,7 @@ const ANALYST_OPERATIONS = [
 export const PUBLIC_DASHBOARD_FILE = /^\/(?:market-sw\.js|market\.webmanifest|favicon\.ico|assets\/(?:[A-Za-z0-9_.-]+|owj-market-v1\/[A-Za-z0-9_-]+\.png))$/;
 
 const PUBLIC_OPERATIONS = [
-  ["POST", /^\/api\/internal\/sms-webhook$/],
+  ["POST", /^\/api\/sms-webhook$/],
   ["GET", /^\/health$/],
   ["GET", /^\/ready$/],
   ["GET", /^\/(?:map-config|listing-facets)$/],
