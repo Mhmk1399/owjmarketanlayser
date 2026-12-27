@@ -1,4 +1,5 @@
 import http from "node:http";
+import { createCollector } from "./androidCollector.mjs";
 import { readFile, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { buildDashboardPayload } from "./dashboard.js";
@@ -618,6 +619,7 @@ export function createAnalyticsServer({
     return calculated;
   };
 
+  const collector = createCollector({ store, readJsonBody });
   const server = http.createServer(async (request, response) => {
     const startedAt = Date.now();
     const requestId = randomUUID();
@@ -626,6 +628,10 @@ export function createAnalyticsServer({
       `http://${request.headers.host || "localhost"}`,
     );
     const originalPath = url.pathname;
+    if (originalPath.startsWith("/api/internal/collector/")) {
+      if (!collector) return sendJson(response, 404, { error: "not-found" });
+      return collector.handle(request, response, url);
+    }
     let status = 200;
     response.once("finish", () => {
       logger.info("http.request", "JSON API request completed", {
@@ -2524,5 +2530,6 @@ export function createAnalyticsServer({
       });
     }
   });
+  if (collector) server.once("close", () => void collector.close());
   return server;
 }

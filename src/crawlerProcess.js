@@ -27,7 +27,7 @@ const control = createCrawlerControlServer({ crawler, token: config.crawlerContr
 let crawlTimer = null;
 let stopping = false;
 const contactWorker = new ContactEnrichmentWorker({ store, logger });
-contactWorker.start();
+if (process.env.ANDROID_COLLECTOR_ENABLED !== "true") contactWorker.start();
 async function scheduleCrawls() {
   if (!config.autoCrawl || stopping) return;
   const result = crawler.start();
