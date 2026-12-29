@@ -8,38 +8,61 @@ import { createAnalyticsServer } from "../src/api/server.js";
 const analystToken = "test-analyst-token-00000000000000000";
 const analystHeaders = { authorization: `Bearer ${analystToken}` };
 
-test("data quality navigation serves the app while JSON clients retain their API", async (t) => {
+test("data quality serves the HTML shell but both JSON routes require a Web superadmin", async (t) => {
   const directory = path.join(os.tmpdir(), `owj-navigation-${randomUUID()}`);
+  const operatorToken = "test-operator-token-0000000000000000";
+  const identityAdapter = {
+    enabled: true,
+    async authenticate(request, { requiredScope }) {
+      const { cookie } = request.headers;
+      if (!cookie) return { ok: false, status: 401, error: "session-required" };
+      const scopes = ["analytics:read", "analytics:operate"];
+      if (cookie === "owj_analytics_session=superadmin") scopes.push("analytics:admin");
+      if (!scopes.includes(requiredScope)) return { ok: false, status: 403, error: "forbidden" };
+      return { ok: true, principal: "test-user", scopes };
+    },
+  };
   const server = createAnalyticsServer({
+    identityAdapter,
     config: {
       paths: {
         scoredListings: path.join(directory, "scored-listings.json"),
         scoringReport: path.join(directory, "scoring-report.json"),
       },
-      security: { analystToken },
+      security: { analystToken, operatorToken },
     },
     store: { getListings: () => [] },
     analytics: {},
     crawler: {},
-    logger: { info() {}, error() {} },
+    logger: { info() {}, warn() {}, error() {} },
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
 
   const page = await fetch(`${origin}/data-quality`, {
-    headers: { accept: "text/html", ...analystHeaders },
+    headers: { accept: "text/html" },
   });
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-type"), /text\/html/);
   assert.match(await page.text(), /<div id="root">/);
 
   for (const endpoint of ["/data-quality-data", "/data-quality"]) {
-    const response = await fetch(`${origin}${endpoint}`, {
-      headers: { accept: "application/json", ...analystHeaders },
+    const request = (headers = {}) => fetch(`${origin}${endpoint}`, {
+      headers: { accept: "application/json", ...headers },
     });
+    for (const headers of [{}, analystHeaders, { authorization: `Bearer ${operatorToken}` }]) {
+      const denied = await request(headers);
+      assert.equal(denied.status, 401, endpoint);
+      assert.equal((await denied.json()).error, "session-required");
+    }
+    const forbidden = await request({ cookie: "owj_analytics_session=operator" });
+    assert.equal(forbidden.status, 403, endpoint);
+    assert.equal((await forbidden.json()).error, "forbidden");
+    const response = await request({ cookie: "owj_analytics_session=superadmin" });
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /application\/json/);
+    assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal((await response.json()).inventory.total, 0);
   }
 });

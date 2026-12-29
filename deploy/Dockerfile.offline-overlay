@@ -10,3 +10,6 @@ COPY public ./public
 COPY schemas ./schemas
 COPY scripts ./scripts
 COPY src ./src
+COPY dashboard/src ./dashboard/src
+COPY kashano ./kashano
+RUN node --check kashano/index.js && node -e "import('./kashano/engine.js')"

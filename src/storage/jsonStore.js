@@ -1,3 +1,4 @@
+import { assertIdentity, divarSource } from "../collector/listingSource.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveListingLocation } from "../locations/hierarchy.js";
@@ -55,6 +56,7 @@ function migrateListing(listing) {
   const { reasons: _legacyReasons, ...quality } = migrated.quality || {};
   return {
     ...migrated,
+    source: migrated.source ?? divarSource(migrated.token),
     advertiserType,
     description: migrated.description ?? null,
     images: Array.isArray(migrated.images) ? migrated.images : [],
@@ -179,6 +181,8 @@ export class JsonMarketStore {
 
   async upsertListing(listing, runId) {
     const existing = this.listings.get(listing.token);
+    listing = { ...listing, source: listing.source ?? divarSource(listing.token) };
+    assertIdentity(listing, existing);
     const changed = !existing || existing.contentFingerprint !== listing.contentFingerprint;
     const merged = {
       ...listing,
@@ -246,7 +250,7 @@ export class JsonMarketStore {
 
   async confirmListingSeen(token, runId, observedAt = new Date().toISOString()) {
     const existing = this.listings.get(token);
-    if (!existing) return null;
+    if (!existing || (existing.source && existing.source.provider !== "divar")) return null;
     const merged = {
       ...existing,
       lastSeenAt: observedAt,
@@ -276,7 +280,7 @@ export class JsonMarketStore {
 
   async excludeListing(token, reason, runId, observedAt = new Date().toISOString()) {
     const existing = this.listings.get(token);
-    if (!existing) return null;
+    if (!existing || (existing.source && existing.source.provider !== "divar")) return null;
     const merged = {
       ...existing,
       lifecycle: {
@@ -318,6 +322,7 @@ export class JsonMarketStore {
     const completed = new Set([...completedAreaIds].map(Number));
     const summary = { active: 0, notSeen: 0, possiblyRemoved: 0, removed: 0 };
     for (const [token, listing] of this.listings) {
+      if (listing.source && listing.source.provider !== "divar") continue;
       const areaId = Number(listing.crawlPartition?.area?.id);
       if (!completed.has(areaId) || !inApartmentSaleSearch(listing) || observed.has(token) || listing.lifecycle?.removalReason === "policy" ||
           listing.lifecycle?.lastReconciledCycleId === runId || listing.lifecycle?.lastConfirmedRunId === runId) continue;

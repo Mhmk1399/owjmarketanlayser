@@ -80,6 +80,34 @@ services:
       retries: 5
       start_period: 90s
 
+  analytics-kashano:
+    image: ${ANALYTICS_IMAGE:?Set ANALYTICS_IMAGE to the loaded immutable image tag}
+    profiles: ["kashano"]
+    init: true
+    restart: unless-stopped
+    command: ["node", "kashano/index.js"]
+    env_file:
+      - path: .env.production.kashano
+        required: false
+    environment:
+      NODE_ENV: production
+    networks: [analytics-internal]
+    cpus: 0.5
+    mem_limit: 384m
+    pids_limit: 64
+    stop_grace_period: 60s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.KASHANO_HEALTH_PORT || 4570)+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
   analytics-scorer:
     <<: *analytics-common
     container_name: owj-analytics-scorer

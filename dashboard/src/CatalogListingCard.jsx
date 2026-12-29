@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAnalyticsSession } from "./AuthGate.jsx";
 import { ListingAssignment } from "./ListingAssignment.jsx";
 import { Icon, formatMoney, formatNumber, formatYear } from "./shared.jsx";
 import { amenityLabels, listingPriceRows, listingText, listingTitle } from "./listingLabels.js";
@@ -8,6 +9,7 @@ import { scoreExplanation } from "./scoreExplanation.js";
 
 const readinessLabels = { "scoring-ready": "آماده امتیازدهی", "history-only": "فقط سابقه" };
 const advertiserLabels = { personal: "فایل شخصی", "real-estate-business": "مشاور املاک" };
+const providerLabels = new Map([["divar", "دیوار"], ["kashano", "کاشانو"]]);
 
 function ListingCover({ listing, href, title }) {
   const photo = listing.images?.[0];
@@ -17,7 +19,7 @@ function ListingCover({ listing, href, title }) {
   const count = listing.imageCount ?? listing.images?.length ?? 0;
   return <div className={`file-cover${src ? " file-cover--photo" : ""}`}>
     {src && <a href={href} tabIndex={-1} aria-label={`مشاهدهٔ ${title}`}>
-      <img src={src} alt={listingText(photo.alt)} loading="lazy" decoding="async"
+      <img src={src} alt={listingText(photo.alt)} loading="lazy" decoding="async" referrerPolicy="no-referrer"
         onError={() => setFailedUrls(previous => [...previous, src])} />
     </a>}
     <span className="file-photos"><Icon name="photo" size={15} />
@@ -33,6 +35,8 @@ function ListingPrice({ listing }) {
 }
 
 export default function ListingCard({ listing, assignments }) {
+  const { isSuperadmin } = useAnalyticsSession();
+  const provider = isSuperadmin && providerLabels.get(listing.source?.provider);
   const href = `/listing/${encodeURIComponent(listing.token)}`;
   const title = listingTitle(listing.title);
   const description = listingText(listing.description);
@@ -56,7 +60,10 @@ export default function ListingCard({ listing, assignments }) {
         <div className="file-heading__text">
           <h2><a className="file-title" href={href} title={title}>{title}</a></h2>
           <p className="file-location"><Icon name="location" size={14} /><span>{location || "مکان نامشخص"}</span></p>
-          <span className="file-status" data-status={evidence?.availability} title={availability}>{availability}</span>
+          <div className="file-badges">
+            <span className="file-status" data-status={evidence?.availability} title={availability}>{availability}</span>
+            {provider && <span className="file-source">منبع: {provider}</span>}
+          </div>
         </div>
       </div>
       <ListingPrice listing={listing} />

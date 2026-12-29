@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAnalyticsSession } from "./AuthGate.jsx";
 import DynamicSelect from "./DynamicSelect.jsx";
 import { SortableTh, TableTools, useTableView } from "./tableTools.jsx";
 import {
@@ -362,6 +363,7 @@ const REJECTION_LABELS = {
   "invalid-coordinates": "مختصات نامعتبر",
   duplicate: "تکراری",
   "insufficient-data": "داده ناکافی",
+  "pending-review": "در انتظار بررسی",
 };
 
 const IMPUTATION_LABELS = {
@@ -473,6 +475,7 @@ const NEIGHBORHOOD_COLUMNS = [
 ];
 
 export default function ScoringAnalyticsPage() {
+  const { isSuperadmin } = useAnalyticsSession();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const neighborhoodTable = useTableView(data?.neighborhoods || [], {
@@ -985,7 +988,7 @@ export default function ScoringAnalyticsPage() {
           </div>
         </section>
 
-        <details className="oa-json">
+        {isSuperadmin && <details className="oa-json">
           <summary>
             <span>
               <Icon name="database" size={18} /> داده خام تحلیل امتیازدهی (JSON)
@@ -993,7 +996,7 @@ export default function ScoringAnalyticsPage() {
             <small>مشاهده پاسخ اصلی API</small>
           </summary>
           <pre>{JSON.stringify(data, null, 2)}</pre>
-        </details>
+        </details>}
       </main>
       <AppFooter />
     </div>

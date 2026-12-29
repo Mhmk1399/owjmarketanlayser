@@ -1,6 +1,19 @@
 # Kashano production integration checklist
 
-Planning review of the local Analytics working tree at `42e6090` and Web (`../owjamlak`) at `ad13a3e`, including local changes. All boxes below are proposed work. No live Kashano contract, database contents, or production capacity were verified.
+## Phase 3 · Combined catalog and personal buyer matches
+
+Implementation is ready for local acceptance. The original review below is a planning record. Use [the worker guide](../../kashano/README.md) for current operating instructions.
+
+- [x] Use the authenticated `/api/catalog` API to page and filter both collections. Show normalized, saved Kashano records in the current feed. Keep queued summaries, failed mappings and private details on the superadmin inspection page.
+- [x] Show source badges and links, **کیفیت داده**, **وضعیت شماره‌های منبع** and **آگهی‌های کاشانو** only to Web superadmins. Use neutral references and same-origin images in other catalog sessions.
+- [x] Replace **کاوش مناطق** with the catalog map. The 22 municipal district counts use the same search, price, category and other filters as the results. A neighborhood may belong to two districts. Unmapped listings remain visible in the full pool.
+- [x] Replace **تطبیق تقاضا** with **خریداران من برای این ملک** at the bottom of the listing detail. Owj compares property facts with the current consultant’s active central CRM cases. Select the best requirement per customer, require at least 70% compatibility and 70% evidence, and show up to 20 results from up to 1,000 active requirements. This comparison runs on demand and is independent of price scoring and notifications.
+- [ ] Verify on the local Owj stack with a consultant, a second consultant and a superadmin. Confirm different buyer lists, source visibility, pricing in toman, district 14 filtering, saved references, thumbnails and older Divar links. Use the same Web and Analytics revisions together.
+- [ ] Continue with Web binder media, refresh and publication tests, then Chat delivery, scoring eligibility, monitoring and staged production rollout. Apply the same source visibility rule to downstream messages, exports and notifications.
+
+## Original review
+
+The initial review covered Analytics at `42e6090` and Web at `ad13a3e` with local changes. It did not verify production capacity.
 
 **Recommended architecture** — Run one independently restartable `analytics-kashano` Node worker alongside the API, Divar crawler and scorer. Use the same image and the existing Analytics MongoDB write path for sanitized listings. Give Kashano its own checkpoints, credentials and request budget. Web continues to own users, saves, assignments, CRM, drafts and publication. No public Kashano server or direct writes to Web collections are needed.
 
@@ -30,7 +43,7 @@ Examples use synthetic identifiers. The full object is internal to Analytics.
 - Every accepted record from the Kashano adapter gets `kashano`. Every record from the existing Divar adapter gets `divar`. Assign this server-side, independently of upstream labels, URL, advertiser type and extraction method.
 - Keep every existing Divar token. Reserve `kashano_` after checking for collisions. Use a deterministic opaque suffix if upstream IDs are private, too long or unsafe. All tokens must satisfy `^[A-Za-z0-9_-]{1,200}$`. Reject collisions before any replacement write, in both directions.
 - Keep the unique token index. Add unique `(source.provider, source.externalId)` for populated identities. Verify the Kashano ID is stable across list/detail responses and unique across the authorized feed. Treat each ad as a separate record even when two ads appear to describe the same apartment.
-- Return `source.provider` on listing responses. Keep upstream identifiers internal unless explicitly approved for display. In Web, keep `sourceListingId = token` and store the provider in `snapshot.source.provider`. Keep `listingOrigin`, `publicationOrigin`, and manual posters unchanged.
+- Return `source.provider` only on superadmin listing responses. Keep existing Divar assignment keys stable. Use the neutral catalog key for Kashano assignments. Keep `listingOrigin`, `publicationOrigin` and manual posters unchanged.
 
 ## P0 — Before the first shared listing write
 
@@ -66,8 +79,8 @@ Examples use synthetic identifiers. The full object is internal to Analytics.
 
 ## P1 — Before enabling staff access
 
-- [ ] **15 · Analytics API and dashboard.** Add provider to catalog, detail, history, scenario and buyer-match projections in `src/storage/mongoMarketStore.js` and `src/api/server.js`. Add a validated provider filter, counts, facets and consistent cache/cursor keys. Verify fresh reads after a different process writes. Show provider badges in cards and details. Gate `DivarConnection`, refetch and source links in `dashboard/src/SavedListingDetailPage.jsx`. Test direct URL access and exports as well as search.
-- [ ] **16 · Web integration.** Update `lib/analytics/client.ts`, the listings API route, `lib/analytics/savedListing.ts`, `models/savedMarketListing.ts`, `lib/personalListings.ts`, `lib/managedListings.ts` and `BinderPanel.tsx`. Current source links and `lib/listingPhoto.ts` are Divar-specific. Allow only verified provider URLs or hide the link. Retain the provider through save, assignment, refresh and immutable `models/crawlerPublication.ts` snapshots. Preserve consultant edits, property graph, listing codes and publication channels. Keep [Web's existing review workflow](../../../owjamlak/docs/crawler-publication-workflow.md) and block publication when rights are unknown.
+- [ ] **15 · Analytics API and dashboard.** Add provider to catalog, detail, history, scenario and buyer-match projections in `src/storage/mongoMarketStore.js` and `src/api/server.js`. Add a validated provider filter, counts, facets and consistent cache/cursor keys. Verify fresh reads after a different process writes. Show provider badges in cards and details only to Web superadmins. Gate `DivarConnection`, refetch and source links in `dashboard/src/SavedListingDetailPage.jsx`. Test direct URL access and exports as well as search.
+- [ ] **16 · Web integration.** Update `lib/analytics/client.ts`, the listings API route, `lib/analytics/savedListing.ts`, `models/savedMarketListing.ts`, `lib/personalListings.ts`, `lib/managedListings.ts` and `BinderPanel.tsx`. Current source links and `lib/listingPhoto.ts` are Divar-specific. Limit verified provider links to Web superadmins. Retain the provider through save, assignment, refresh and immutable `models/crawlerPublication.ts` snapshots. Preserve consultant edits, property graph, listing codes and publication channels. Keep [Web's existing review workflow](../../../owjamlak/docs/crawler-publication-workflow.md) and block publication when rights are unknown.
 - [ ] **17 · Gate scoring and matches independently.** Start with catalog-only access. Explicitly exclude unapproved data from metrics, training, valuations and alerts. `src/scorerProcess.js` watches Divar completion while `src/scoring/scoringWorker.js` reads all listings. Add provider-aware selection and a durable change trigger before enabling scores. Preserve scoring's existing `source` quality metadata. Check comparable prices, duplicates and coverage separately per provider before combining. Current price scoring is apartment-sale only. Support other categories in search without implying a valuation.
 - [ ] **18 · Test both buyer paths.** Analytics `src/search/buyerMatcher.js` requires scoring-ready rows. Web `lib/analytics/buyerMatchWorker.ts` independently scans general search results. Gate both, including queued notifications. Test disabled-provider behavior, old saved tokens and repeat assignments. Update both repositories' market contract fixtures and Web's synthetic integration stack with one ad per provider sharing the same raw ID.
 

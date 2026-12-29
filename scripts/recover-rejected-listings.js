@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { identityFilter } from "../src/collector/listingSource.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import mongoose from "mongoose";
@@ -31,7 +32,7 @@ function candidatesFromLog(text) {
     if (row.event === "crawl.listing.success" && row.token) successes.add(row.token);
   }
   return [...failures]
-    .filter((token) => !successes.has(token) && starts.has(token))
+    .filter((token) => !token.startsWith("kashano_") && !successes.has(token) && starts.has(token))
     .map((token) => {
       const row = starts.get(token);
       return {
@@ -88,7 +89,7 @@ try {
       if (apply) {
         const runId = `controlled-recovery-${new Date().toISOString().slice(0, 10)}`;
         await mongoose.connection.transaction(async (session) => {
-          await Listing.replaceOne({ token: listing.token }, listing, {
+          await Listing.replaceOne(identityFilter(listing), listing, {
             upsert: true, runValidators: true, session,
           });
           await ListingObservation.updateOne(

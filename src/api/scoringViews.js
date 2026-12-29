@@ -1,4 +1,5 @@
 import { hasDealComponents } from "../../dashboard/src/scoringWorkshopModel.js";
+import { listingTitle } from "../../dashboard/src/listingLabels.js";
 
 function round(value, digits = 2) {
   const factor = 10 ** digits;
@@ -87,6 +88,12 @@ export function buildScoringAnalytics(document, report = {}) {
   const summary = document?.summary || {};
   const exact = summary.exactCoordinateCount || 0;
   const approximate = summary.approximateCoordinateCount || 0;
+  const cleaning = report.cleaning || {};
+  const rejectionCounts = { ...cleaning.rejectionCounts };
+  if (Object.hasOwn(rejectionCounts, "kashano-pending-review")) {
+    rejectionCounts["pending-review"] = (rejectionCounts["pending-review"] || 0) + rejectionCounts["kashano-pending-review"];
+    delete rejectionCounts["kashano-pending-review"];
+  }
   return {
     schemaVersion: "1.0.0",
     generatedAt: document?.generatedAt || "unknown",
@@ -110,13 +117,14 @@ export function buildScoringAnalytics(document, report = {}) {
       exactPercentage: percentage(exact, total),
       approximatePercentage: percentage(approximate, total),
     },
-    cleaning: report.cleaning || {
-      inputCount: total,
-      acceptedCount: total,
-      rejectedCount: 0,
-      recordsWithImputation: 0,
-      rejectionCounts: {},
-      imputationCounts: {},
+    cleaning: {
+      inputCount: cleaning.inputCount ?? total,
+      acceptedCount: cleaning.acceptedCount ?? total,
+      rejectedCount: cleaning.rejectedCount ?? 0,
+      recordsWithImputation: cleaning.recordsWithImputation ?? 0,
+      rejectionCounts,
+      imputationCounts: cleaning.imputationCounts ?? {},
+      limits: cleaning.limits,
     },
     neighborhoods,
     methodology: {
@@ -124,9 +132,9 @@ export function buildScoringAnalytics(document, report = {}) {
       validation: "Five-fold cross-fitted model with subject-excluded adjusted comparables",
       recommendationFormula: "deal value × confidence gate × risk gate",
       limitations: [
-        "Divar asking prices are not verified completed sale prices.",
-        "Approximate coordinates represent privacy-shifted locations and reduce confidence.",
-        "The model ranks listings inside this collected dataset; it is not investment advice.",
+        "قیمت پیشنهادی آگهی ممکن است با مبلغ نهایی معامله تفاوت داشته باشد.",
+        "موقعیت تقریبی ملک، اطمینان به نتیجه را کاهش می‌دهد.",
+        "رتبهٔ هر آگهی از مقایسه با آگهی‌های همین مجموعه به دست می‌آید و توصیهٔ سرمایه‌گذاری نیست.",
       ],
     },
   };
@@ -151,9 +159,8 @@ export function buildScoringWorkshop(document) {
     listings: listings.map((item) => ({
       token: item.token,
       rank: item.rank,
-      title: item.title,
+      title: listingTitle(item.title),
       neighborhood: item.neighborhood,
-      url: item.url,
       askingPrice: item.asking?.askingPrice ?? null,
       askingPricePerMeter: item.asking?.askingPricePerMeter ?? null,
       property: item.property,

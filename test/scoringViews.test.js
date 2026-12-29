@@ -59,3 +59,20 @@ test("scoring workshop exposes only the inputs needed for safe live simulation",
   assert.equal(workshop.listings[0].scores.recommendation, 90);
   assert.equal(Object.hasOwn(workshop.listings[0], "evidence"), false);
 });
+
+test("score analytics and workshop keep aggregate totals and listing deep links without provider details", () => {
+  const report = { cleaning: {
+    inputCount: 10, acceptedCount: 5, rejectedCount: 5,
+    rejectionCounts: { "kashano-pending-review": 2, "pending-review": 1, "missing-area": 2 },
+  } };
+  const analytics = buildScoringAnalytics(document, report);
+  assert.deepEqual(analytics.cleaning.rejectionCounts, { "pending-review": 3, "missing-area": 2 });
+  assert.equal(analytics.cleaning.rejectedCount, 5);
+  assert.equal(report.cleaning.rejectionCounts["kashano-pending-review"], 2);
+  const workshop = buildScoringWorkshop({ listings: [
+    { ...listings[0], title: "ونک | دیوار", url: "https://divar.ir/v/a" },
+    { ...listings[1], title: "نارمک https://www.kashano.ir/leads/b", url: "https://www.kashano.ir/leads/b" },
+  ] });
+  assert.deepEqual(workshop.listings.map(row => [row.token, row.title]), [["a", "ونک"], ["b", "نارمک"]]);
+  assert.doesNotMatch(JSON.stringify({ analytics, workshop }), /kashano|divar|دیوار|کاشانو|https?:|"url"/i);
+});

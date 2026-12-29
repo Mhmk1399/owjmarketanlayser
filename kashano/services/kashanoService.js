@@ -1,60 +1,44 @@
-// backend/kashano/services/kashanoService.js
-const client = require('../client');
-const config = require('../config');
+import { FeedError, leadId } from "../../src/kashano/identity.js";
+import { areaIndex, defaultAreas, filters, mapAreas } from "../feed.js";
 
-class KashanoService {
-  /**
-   * Check user subscription / filing quota status
-   */
-  async checkFilingStatus() {
-    try {
-      const response = await client.get(config.api.endpoints.filingStatus);
-      return response.data;
-    } catch (error) {
-      console.error('[KashanoService] checkFilingStatus failed:', error.message);
-      throw error;
-    }
-  }
+export { leadId };
 
-  /**
-   * Fetch paginated list of leads
-   * @param {number} offset - Pagination offset (e.g. 0, 50, 100)
-   * @param {number} count - Page limit
-   */
-  async fetchLeadsList(offset = 0, count = 50) {
-    try {
-      const response = await client.get(config.api.endpoints.leads, {
-        params: {
-          sources: 'kashano,mine',
-          archiveLabel: 'LABEL_ACTIVE',
-          first: offset,
-          count: count,
-        },
+export function service(get) {
+  return {
+    async checkFilingStatus() {
+      const status = await get("/users/me/services/filing/last");
+      if (status?.state !== "SERVICE_STATE_ACTIVE") throw new FeedError("subscription-unconfirmed", 1800000);
+      return Number.isFinite(status.activeDays) ? status.activeDays : null;
+    },
+    async fetchAreas() {
+      const result = await get("/map/areas", { areas: mapAreas });
+      const names = areaIndex(result);
+      if (!names) throw new FeedError("invalid-area-map");
+      return new Map([...defaultAreas, ...names]);
+    },
+    async fetchLeadsList(offset, count) {
+      const result = await get("/leads", {
+        ...filters, first: offset, count,
       });
-      return response.data;
-    } catch (error) {
-      console.error(`[KashanoService] fetchLeadsList failed at offset ${offset}:`, error.message);
-      throw error;
-    }
-  }
-
-  /**
-   * Fetch full lead details (including decrypted/unmasked phone number)
-   * @param {string} leadId - ID of the lead
-   */
-  async fetchLeadDetail(leadId) {
-    try {
-      const response = await client.get(config.api.endpoints.leadDetail(leadId), {
-        headers: {
-          'referer': `https://www.kashano.ir/leads/view/?kashano=1&index=1`,
-        },
-      });
-      return response.data;
-    } catch (error) {
-      console.error(`[KashanoService] fetchLeadDetail failed for ID ${leadId}:`, error.message);
-      throw error;
-    }
-  }
+      const rows = Array.isArray(result) ? result : result?.leads ?? result?.items;
+      if (!Array.isArray(rows) || rows.length > count) throw new FeedError("invalid-list");
+      return rows;
+    },
+    async fetchLeadDetail(id) {
+      const detail = await get("/leads/" + encodeURIComponent(id));
+      if (leadId(detail) !== id) throw new FeedError("id-mismatch");
+      return detail;
+    },
+  };
 }
 
-module.exports = new KashanoService();
+export async function resolveAreas(api, logger, previous = defaultAreas) {
+  try {
+    return await api.fetchAreas();
+  } catch (error) {
+    if (!(error instanceof FeedError) || error.waitMs ||
+        !["network-error", "upstream-unavailable", "invalid-area-map", "invalid-json"].includes(error.message)) throw error;
+    logger?.warn("kashano.areas", "Using cached Kashano areas", { reason: error.message, areas: previous.size });
+    return previous;
+  }
+}

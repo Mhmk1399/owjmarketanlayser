@@ -1,93 +1,73 @@
-// backend/kashano/models/KashanoLead.js
-const mongoose = require('mongoose');
+import { Listing } from "../../src/models/listing.js";
+import { ListingObservation } from "../../src/models/listingObservation.js";
+import { ListingActivity } from "../../src/models/listingActivity.js";
+import { MongoMarketStore } from "../../src/storage/mongoMarketStore.js";
+import { privateRecords } from "../../src/kashano/privateRecords.js";
+import { feedKey } from "../feed.js";
 
-const KashanoLeadSchema = new mongoose.Schema(
-  {
-    kashanoId: {
-      type: String,
-      required: true,
-      unique: true,
-      index: true,
+// The Kashano tab shares the Analytics DB. Keep raw contacts out of public
+// listing queries, activity diffs and buyer notifications.
+export function stagingStore(connection, logger, privateConfig) {
+  const records = privateConfig ? privateRecords(connection, privateConfig) : null;
+  const clone = (model, collection) => {
+    const schema = model.schema.clone();
+    if (model === Listing) {
+      schema.clearIndexes();
+      schema.remove(["contactPhone", "contactFetchedAt"]);
+      for (const [keys, options] of model.schema.indexes()) {
+        if (options.unique) schema.index(keys, options);
+      }
+    }
+    return connection.models[collection] || connection.model(collection, schema, collection);
+  };
+  const store = new MongoMarketStore({}, logger, {
+    listingModel: clone(Listing, "kashano_listings"),
+    activityModel: clone(ListingActivity, "kashano_activities"),
+    observationModel: clone(ListingObservation, "kashano_observations"),
+    listingCacheLimit: 0, reconcileCrawlerState: false, processRole: "kashano",
+  });
+  const state = connection.db.collection("kashano_state");
+  const jobs = connection.db.collection("kashano_jobs");
+  const runs = connection.db.collection("kashano_runs");
+  return {
+    connection, state, jobs, runs, store, records,
+    async init() {
+      const hello = await connection.db.command({ hello: 1 });
+      if (!hello.setName && hello.msg !== "isdbgrid") throw new Error("replica-set-required");
+      await records?.init();
+      for (const model of [store.listingModel, store.activityModel, store.observationModel]) {
+        await model.createIndexes();
+      }
+      await jobs.createIndex({ feedKey: 1, due: 1, _id: 1 });
+      await jobs.createIndex({ feedKey: 1, pending: 1, due: 1, _id: 1 });
+      await runs.createIndex({ endedAt: 1 }, { expireAfterSeconds: 30 * 86400 });
+      await state.updateOne({ _id: "feed" }, { $setOnInsert: {
+        offset: 0, leaseUntil: new Date(0), nextPoll: new Date(0), nextRequest: new Date(0),
+      } }, { upsert: true }).catch(error => {
+        if (error.code !== 11000) throw error; // first boot with competing replicas
+      });
     },
-    code: { type: String, index: true }, // Kashano internal filing code (e.g. "1325772")
-
-    // Contact Information
-    phone: { type: String, default: null, index: true },
-    secondaryPhone: { type: String, default: null },
-    ownerName: { type: String, default: null },
-
-    // Deal & Property Types
-    eType: { type: String, default: 'APARTMENT', index: true }, // e.g. "APARTMENT", "VILLA", "LAND"
-    dealType: { type: String, index: true },                   // e.g. "SALE_OR_EXCHANGE", "RENT", "MORTGAGE"
-    fillState: { type: String, default: null },                 // e.g. "RESIDING", "VACANT"
-    sanadState: { type: String, default: null },                // e.g. "TAK_BARG"
-
-    // Content
-    title: { type: String, trim: true },
-    description: { type: String, trim: true },
-
-    // Financials
-    totalPrice: { type: Number, default: null, index: true },
-    unitPrice: { type: Number, default: null },   // Price per square meter
-    depositPrice: { type: Number, default: null }, // Rahn
-    monthlyRent: { type: Number, default: null },  // Ejareh
-    canExchange: { type: Boolean, default: false },
-
-    // Property Specs
-    area: { type: Number, default: null, index: true }, // sizeSubs (sq meters)
-    rooms: { type: Number, default: null },
-    buildYear: { type: Number, default: null },         // e.g. 1393
-    age: { type: Number, default: null },               // Calculated building age in years
-    floor: { type: Number, default: null },             // Unit floor
-    floors: { type: Number, default: null },            // Total building floors
-    floorUnits: { type: Number, default: null },        // Units per floor
-    phoneLines: { type: Number, default: null },
-
-    // Architectural Specs & Materials
-    viewMaterial: { type: String, default: null }, // Facade, e.g. "SANG", "AJOOR"
-    cabinet: { type: String, default: null },      // e.g. "MDF", "HIGH_GLASS"
-    toilet: { type: String, default: null },       // e.g. "IRANI_FARANGI"
-    flooring: { type: String, default: null },     // e.g. "SERAMIK", "PARQUET"
-
-    // Amenities (Extracted booleans)
-    hasElevator: { type: Boolean, default: false },
-    hasParking: { type: Boolean, default: false },
-    parkingCount: { type: Number, default: 0 },
-    hasStorage: { type: Boolean, default: false },
-    hasBalcony: { type: Boolean, default: false },
-    facilities: [{ type: String }],                // Raw facilities tags array
-    tasisat: [{ type: String }],                   // Heating/Cooling tags
-    direction: [{ type: String }],                 // e.g. ["EAST", "WEST"]
-
-    // Location & Geo
-    city: { type: String, default: 'تهران', index: true },
-    state: { type: String, default: 'تهران' },
-    district: { type: String, index: true },       // e.g. "کرمان (هدایتی بالای رسالت)"
-    areaID: { type: Number, default: null },
-    street: { type: String, default: null },       // address.generic (Alley/Street)
-    plaq: { type: String, default: null },
-    unitNo: { type: String, default: null },
-    location: {
-      latitude: { type: Number, default: null },
-      longitude: { type: Number, default: null },
+    async status() {
+      const feed = await state.findOne({ _id: "feed" }, { projection: { owner: 0, privateCursor: 0, pending: 0 } });
+      const oldest = await jobs.findOne({ feedKey, due: { $lte: new Date() } }, { sort: { due: 1 }, projection: { due: 1 } });
+      const [contacts] = await jobs.aggregate([
+        { $match: { feedKey, dormant: { $ne: true }, failure: { $ne: "outside-feed" },
+          privateCapturedAt: { $type: "date" } } },
+        { $group: { _id: null, checked: { $sum: 1 },
+          withName: { $sum: { $cond: ["$coverage.contactName", 1, 0] } },
+          withNumber: { $sum: { $cond: ["$coverage.contactNumber", 1, 0] } },
+        } },
+        { $project: { _id: 0 } },
+      ], { maxTimeMS: 5000 }).toArray();
+      return {
+        privateRecords: records ? await records.counts() : null,
+        contacts: contacts ?? { checked: 0, withName: 0, withNumber: 0 },
+        feed, listings: await store.listingModel.estimatedDocumentCount(),
+        filteredListings: await jobs.countDocuments({ feedKey, saved: true, dormant: false, failure: null }),
+        pending: await jobs.countDocuments({ feedKey, pending: true }),
+        quarantined: await jobs.countDocuments({ feedKey, due: null, dormant: false }),
+        oldestDue: oldest?.due ?? null,
+      };
     },
-
-    // Scraper Status Flags
-    isDetailFetched: { type: Boolean, default: false, index: true },
-    fetchAttempts: { type: Number, default: 0 },
-    lastFetchedAt: { type: Date, default: null },
-    sortTime: { type: Date, default: null },
-
-    // Snapshots
-    rawDetailPayload: { type: mongoose.Schema.Types.Mixed },
-  },
-  {
-    timestamps: true,
-    collection: 'kashano_leads',
-  }
-);
-
-KashanoLeadSchema.index({ city: 1, district: 1, createdAt: -1 });
-KashanoLeadSchema.index({ phone: 1, isDetailFetched: 1 });
-
-module.exports = mongoose.models.KashanoLead || mongoose.model('KashanoLead', KashanoLeadSchema);
+  };
+}

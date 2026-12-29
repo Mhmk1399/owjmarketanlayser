@@ -9,14 +9,14 @@ const path = "/divar/v1/connection";
 const token = "public-listing";
 const accessToken = "opaque-synthetic-access-token";
 
-async function setup(t, { tokenKey, enabled = true, userStatus = 200, scope = "USER_ID" } = {}) {
+async function setup(t, { tokenKey, enabled = true, userStatus = 200, scope = "USER_ID", scopes = ["analytics:read", "analytics:admin"] } = {}) {
   let time = Date.now();
   const calls = [];
   const logs = [];
   const identity = new AnalyticsIdentityAdapter({ enabled: true, dashboardOrigin: origin,
     sessionSecret: "mock-identity-secret-for-testing-only",
     client: { async status() {
-      return { scopes: ["analytics:catalog"], accountStatus: "active", authorizationCheckedAt: new Date(),
+      return { scopes, accountStatus: "active", authorizationCheckedAt: new Date(),
         authorizationCacheMaxAgeSeconds: 30, sessionExpiresAt: new Date(Date.now() + 3_600_000) };
     } },
   });
@@ -163,4 +163,12 @@ test("sign-in budget is shared across sessions of one consultant and recovers af
   advance(60_000);
   await begin("new-alice");
   assert.equal(calls.length, 0);
+});
+
+
+test("source connection cannot be started for a listing by non-superadmins", async t => {
+  const { request, calls } = await setup(t, { scopes: ["analytics:read", "analytics:operate"] });
+  const result = await request(path, { method: "POST", body: { listingToken: token } });
+  assert.equal(result.status, 403);
+  assert.deepEqual(calls, []);
 });

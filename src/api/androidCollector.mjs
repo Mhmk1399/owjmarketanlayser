@@ -1,3 +1,4 @@
+import { divarScope } from "../collector/listingSource.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 
 const ROOT = "/api/internal/collector/";
@@ -7,7 +8,7 @@ const QUERY = { maxTimeMS: 2000 };
 const FAILED = new Set(["listing_unavailable", "phone_unavailable", "ambiguous_phone",
   "ambiguous_button", "tap_failed"]);
 const PAUSED = new Set(["verification", "rate_limit", "try_later", "device_error"]);
-const eligible = { advertiserType: "personal", "lifecycle.status": "active", contactPhone: null };
+const eligible = { ...divarScope, advertiserType: "personal", "lifecycle.status": "active", contactPhone: null };
 
 function authenticate(header, key) {
   const given = Buffer.from(header || "");

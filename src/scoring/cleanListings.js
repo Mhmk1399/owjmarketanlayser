@@ -58,6 +58,7 @@ function fieldMedianByArea(records, selector, fallback) {
 
 export function scoringEligibilityReasons(listing, { ignoreQualityOutcome = false } = {}) {
   const reasons = [];
+  if (listing?.source?.provider === "kashano") reasons.push("kashano-pending-review");
   if (listing?.lifecycle?.status === "removed") reasons.push("listing-removed");
   if (!ignoreQualityOutcome && listing?.quality?.outcome && listing.quality.outcome !== "scoring-ready") reasons.push("not-scoring-ready");
   if (listing?.subcategory !== "buy-residential-apartment") reasons.push("subcategory-out-of-scope");

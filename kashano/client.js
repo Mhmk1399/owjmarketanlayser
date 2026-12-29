@@ -1,93 +1,97 @@
-// backend/kashano/client.js
-const axios = require('axios');
-const https = require('https');
-const config = require('./config');
+import { setTimeout as sleep } from "node:timers/promises";
+import { feedReferer } from "./feed.js";
+import { FeedError } from "../src/kashano/identity.js";
+export { FeedError };
 
-const { requestTimeoutMs, maxRetries, retryBaseDelayMs } = config.crawler;
+// Keep the request profile from the original authenticated Kashano client.
+// The token and device ID must belong to the same authorized session.
+const sessionHeaders = {
+  accept: "application/json, text/plain, */*",
+  "accept-language": "en-US,en;q=0.9",
+  priority: "u=1, i",
+  "sec-ch-ua": '"Chromium";v="159", "Not/A)Brand";v="8"',
+  "sec-ch-ua-mobile": "?1",
+  "sec-ch-ua-platform": '"Android"',
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin",
+  "user-agent": "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+};
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export function diagnostics(error) {
+  if (!(error instanceof FeedError)) return {};
+  const { httpStatus, operation } = error;
+  const hint = httpStatus === 401
+    ? "Kashano rejected the session. Renew the authorized session and check the paired device ID in kashano/.env."
+    : httpStatus === 403
+      ? "Kashano refused this request. Check account, device and filing access with the provider."
+      : undefined;
+  return { httpStatus, operation, hint };
+}
 
-const RETRYABLE_NETWORK_CODES = new Set([
-  'ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED',
-  'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'ERR_NETWORK', 'ERR_BAD_RESPONSE',
-]);
+function retryDelay(header) {
+  const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 30 * 86400000) : 60000;
+}
 
-function isRetryable(error) {
-  if (error.response) {
-    const s = error.response.status;
-    return s === 429 || s >= 500;          // Never retry 400/401/403/404
+async function json(response) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body || []) {
+    size += chunk.length;
+    if (size > 2097152) throw new FeedError("response-too-large");
+    chunks.push(chunk);
   }
-  return RETRYABLE_NETWORK_CODES.has(error.code) || /timeout/i.test(error.message);
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new FeedError("invalid-json");
+  }
 }
 
-function getBackoffMs(attempt, error) {
-  // Honor Retry-After header on 429 if present
-  const retryAfter = Number(error.response?.headers?.['retry-after']);
-  if (retryAfter > 0) return retryAfter * 1000;
-
-  const exp = retryBaseDelayMs * 2 ** (attempt - 1);
-  const jitter = Math.floor(Math.random() * 1000);
-  return Math.min(exp + jitter, 30000);
-}
-
-const token = config.auth.token.startsWith('Bearer ')
-  ? config.auth.token
-  : `Bearer ${config.auth.token}`;
-
-const kashanoClient = axios.create({
-  baseURL: config.api.baseUrl,
-  timeout: requestTimeoutMs,
-  // Reuse TCP/TLS connections instead of a new handshake every request
-  httpsAgent: new https.Agent({ keepAlive: true, maxSockets: 4 }),
-  headers: {
-    ...config.headers,
-    authorization: token,
-    devid: config.auth.devId,
-  },
-});
-
-// Fresh rnd/rndd on every attempt (including retries)
-kashanoClient.interceptors.request.use((req) => {
-  const now = Date.now();
-  req.params = { ...req.params, rnd: now, rndd: now };
-  return req;
-});
-
-kashanoClient.interceptors.response.use(
-  (res) => res,
-  async (error) => {
-    const req = error.config;
-    const status = error.response?.status;
-    const label = `${req?.method?.toUpperCase()} ${req?.url}`;
-
-    if (status === 401) {
-      console.error('[Kashano Client] 401 Unauthorized: token expired or invalid.');
-      return Promise.reject(error);
-    }
-    if (status === 403) {
-      console.error('[Kashano Client] 403 Forbidden: device ID / mobile profile rejected.');
-      return Promise.reject(error);
-    }
-
-    if (req && isRetryable(error)) {
-      req.__retryCount = (req.__retryCount || 0) + 1;
-
-      if (req.__retryCount <= maxRetries) {
-        const wait = getBackoffMs(req.__retryCount, error);
-        console.warn(
-          `[Kashano Client] ${label} failed (${status || error.code || error.message}). ` +
-          `Retry ${req.__retryCount}/${maxRetries} in ${(wait / 1000).toFixed(1)}s...`
-        );
-        await sleep(wait);
-        return kashanoClient(req);
+// Serial requests only. Every attempt, including a retry, consumes a slot.
+export function createClient(config, { fetchImpl = fetch, signal, wait = sleep, reserve } = {}) {
+  let next = 0;
+  const interval = Math.ceil(60000 / config.requestsPerMinute);
+  const pause = ms => wait(ms, undefined, { signal });
+  return async (path, params = {}) => {
+    for (let attempt = 0; ; attempt++) {
+      if (next > Date.now()) await pause(next - Date.now());
+      signal?.throwIfAborted();
+      if (reserve) await reserve(interval);
+      next = Date.now() + interval;
+      const url = new URL("https://www.kashano.ir/api" + path);
+      const now = String(Date.now());
+      const detail = path.startsWith("/leads/");
+      const map = path === "/map/areas";
+      const query = map ? params : detail ? { ...params, rndd: now } : { ...params, rnd: now, rndd: now };
+      url.search = new URLSearchParams(query).toString().replaceAll("%2C", ",");
+      const timeout = AbortSignal.timeout(config.timeoutMs);
+      try {
+        const response = await fetchImpl(url, {
+          redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          headers: {
+            ...sessionHeaders,
+            "cache-control": "no-cache", pragma: "no-cache",
+            authorization: "Bearer " + config.token, devid: config.device,
+            referer: map || path === "/leads" ? feedReferer : "https://www.kashano.ir/leads/?kashano=1",
+          },
+        });
+        if (response.ok) return await json(response);
+        await response.body?.cancel().catch(() => {});
+        const status = response.status;
+        if (status === 401 || status === 403) throw new FeedError("access-denied", 1800000, status);
+        if (status === 429 || (status === 503 && response.headers.has("retry-after"))) {
+          throw new FeedError("cooldown", retryDelay(response.headers.get("retry-after")), status);
+        }
+        throw new FeedError(status >= 500 ? "upstream-unavailable" : "http-" + status, 0, status);
+      } catch (error) {
+        signal?.throwIfAborted();
+        const failure = error instanceof FeedError ? error : new FeedError("network-error");
+        failure.operation = map ? "areas" : path === "/leads" ? "list" : detail ? "detail" : "subscription";
+        if (attempt >= 2 || !["network-error", "upstream-unavailable"].includes(failure.message)) throw failure;
+        await pause(2000 * 2 ** attempt + Math.floor(Math.random() * 1000));
       }
-      console.error(`[Kashano Client] ${label} failed after ${maxRetries} retries.`);
-    } else {
-      console.error(`[Kashano Client] ${label} failed: ${status || error.code || error.message}`);
     }
-
-    return Promise.reject(error);
-  }
-);
-
-module.exports = kashanoClient;
+  };
+}

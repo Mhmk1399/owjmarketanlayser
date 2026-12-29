@@ -1,0 +1,107 @@
+.ka { --purple: #66308d; --teal: #087a6e; --muted: #656876; --edge: #e4e6ed; font-family: var(--font-family); color: #202127; background: #f7f8fa; min-height: 100svh; }
+.ka main * { box-sizing: border-box; }
+.ka main :is(h1,h2,h3,p,dl,dd) { margin: 0; }
+.ka main button:where(:not([class^="listing-photo"])),.ka select,.ka input { font: inherit; color: inherit; border: 0; background: none; }
+.ka main button:where(:not([class^="listing-photo"])),.ka-return { display: inline-flex; gap: 7px; align-items: center; justify-content: center; font-weight: 600; cursor: pointer; color: var(--purple); }
+.ka button:disabled { opacity: .5; cursor: default; }
+.ka main { width: min(100% - 56px, 1260px); margin: auto; padding-block: 34px 100px; font-size: 14px; }
+.ka-head,.ka-line,.ka-foot,.ka-prices>div,.ka-fields>div,.ka-id,.ka-refresh,.ka-foot>span,.ka-pager,.ka-location { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ka-head { margin-bottom: 24px; }
+.ka main h1 { font-size: clamp(24px, 3vw, 32px); line-height: 1.5; letter-spacing: -.6px; }
+.ka main p { margin-block: 5px; font-size: 14px; color: var(--muted); line-height: 1.9; }
+.ka-return { min-height: 44px; }
+.ka-refresh { font-size: 12px; color: var(--muted); gap: 18px; }
+.ka .ka-refresh button,.ka .ka-pager button { background: white; border: 1px solid var(--edge); font-size: 14px; padding: 0 15px; border-radius: 11px; }
+.ka .ka-refresh button:hover,.ka .ka-pager button:hover { border-color: var(--purple); }
+.ka-tools,.ka-card,.ka-empty { border: 1px solid var(--edge); background: white; border-radius: 16px; box-shadow: 0 3px 6px #22234504; }
+.ka-tools { scroll-margin-block-start: 94px; }
+.ka-tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--edge); padding: 0 18px; }
+.ka main .ka-tabs button { padding: 10px 6px; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; min-height: 56px; }
+.ka-tabs b { min-width: 25px; padding: 2px 6px; background: #f0f2f6; border-radius: 7px; font-size: 13px; }
+.ka main .ka-tabs button[aria-pressed=true] { color: var(--purple); border-color: currentColor; }
+.ka-tabs button[aria-pressed=true] b { background: #efe5f7; }
+.ka-controls { padding: 16px 18px; display: grid; grid-template-columns: minmax(230px,2fr) repeat(3,minmax(140px,1fr)) auto; gap: 12px; }
+.ka-controls label,.ka-controls select { display: flex; align-items: center; gap: 8px; width: 100%; padding-inline: 12px; border: 1px solid #dfe0e7; border-radius: 10px; cursor: pointer; min-width: 0; }
+.ka-controls label { color: var(--muted); }
+.ka-controls label:focus-within { outline: 2px solid var(--purple); }
+.ka-controls input { flex: 1; min-width: 0; color: #222; outline: none; }
+.ka-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; margin-block: 22px; }
+.ka-grid[aria-busy=true] { opacity: .65; }
+.ka-card { display: flex; flex-direction: column; padding: 18px 20px 8px; transition: box-shadow .15s,border-color .15s; }
+.ka-card:hover,.ka-card:focus-within { border-color: #cbbadd; box-shadow: 0 8px 26px #4824630c; }
+.ka-line,.ka-foot,.ka-location { color: var(--muted); font-size: 13px; }
+.ka-status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; font-size: 12px; font-weight: 600; border-radius: 7px; color: var(--teal); background: #e6f7f3; }
+.ka-status:before { content: ""; height: 6px; width: 6px; border-radius: 50%; background: currentColor; }
+.ka-status[data-status=pending] { background: #fff4df; color: #935c06; }
+.ka-status[data-status=issue] { background: #ffebeb; color: #a13138; }
+.ka .ka-card h2 { font-size: 19px; margin: 16px 0 3px; }
+.ka-location { justify-content: start; gap: 5px; line-height: 1.7; margin-bottom: auto; }
+.ka-location svg { flex: none; color: var(--purple); }
+.ka :is(.ka-card,.ka-panel) .ka-prices { display: grid; gap: 6px; margin-block: 15px; font-size: 13px; }
+.ka dt { color: var(--muted); }
+.ka dd { font-weight: 600; }
+.ka-prices small { font-size: 12px; font-weight: 400; }
+.ka-prices>div:first-child dd { font-size: 18px; font-weight: 700; color: var(--purple); }
+.ka-specs { display: grid; grid-template-columns: repeat(4,1fr); padding: 11px 0; text-align: center; border-radius: 10px; background: #f6f7fa; }
+.ka-specs>div+div { border-inline-start: 1px solid var(--edge); }
+.ka-specs dt { font-size: 12px; }
+.ka .ka-specs dd { margin-top: 2px; font-size: 15px; }
+.ka-available { display: flex; flex-wrap: wrap; gap: 12px; padding-block: 12px 9px; font-size: 12px; border-bottom: 1px solid var(--edge); }
+.ka-available>span { display: inline-flex; gap: 3px; align-items: center; color: var(--teal); }
+.ka-available>span[data-present=false] { color: #935c06; }
+.ka-foot { margin-top: 6px; }
+.ka .ka-foot a { font-size: 14px; padding: 0; }
+.ka-card a:hover,.ka-return:hover { text-decoration: underline; }
+.ka-pager { justify-content: center; gap: 20px; }
+.ka-empty { margin-top: 20px; padding: 55px 15px; text-align: center; }
+.ka-empty code { overflow-wrap: anywhere; user-select: all; }
+.ka-back { margin-bottom: 12px; }
+.ka-detail { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 20px; align-items: start; margin-top: 20px; }
+.ka-side,.ka-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.ka-panel,.ka .listing-photo,.ka main .ka-media-empty { background: white; border: 1px solid var(--edge); border-radius: 16px; padding: 20px; margin: 0; }
+.ka .listing-photo__stage { height: min(42vw, 430px); background: #f7f8fa; }
+.ka main .ka-media-empty { display: flex; align-items: center; gap: 10px; }
+.ka .ka-panel h2 { font-size: 17px; margin-bottom: 8px; }
+.ka .ka-panel p { white-space: pre-line; overflow-wrap: anywhere; color: #333642; margin: 0; }
+.ka .ka-contact { border-top: 3px solid var(--purple); }
+.ka .ka-phone { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.ka-phone a { display: inline-flex; align-items: center; font-size: 18px; color: var(--teal); letter-spacing: 0.3px; }
+.ka-phone a:hover { text-decoration: underline; }
+.ka main button.ka-copy { padding: 5px 13px; font-size: 13px; background: #f5f0fa; border-radius: 10px; }
+.ka-copy:hover { box-shadow: inset 0 0 0 1px var(--purple); }
+.ka .ka-none { font-weight: 400; color: var(--muted); }
+.ka-fields { display: grid; grid-template-columns: repeat(2,1fr); column-gap: 22px; }
+.ka-fields>div { border-bottom: 1px solid var(--edge); padding: 10px 0; }
+.ka-fields.ka-single { grid-template-columns: 1fr; }
+.ka-fields dt { flex: none; font-size: 13px; }
+.ka-fields dd { overflow-wrap: anywhere; text-align: left; }
+.ka-fields dd { font-size: 13px; }
+.ka-id { font-size: 13px; flex-wrap: wrap; }
+.ka-id code { font-size: 13px; overflow-wrap: anywhere; }
+.ka .ka-note { background: #fff6e3; border-radius: 8px; margin-top: 12px; padding: 10px 14px; color: #774900; }
+@media (max-width: 1020px) {
+  .ka-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ka-controls { grid-template-columns: repeat(3,minmax(0,1fr)) auto; }
+  .ka-controls label { grid-column: 1/-1; }
+  .ka-refresh { flex-direction: column-reverse; gap: 4px; }
+}
+@media (max-width: 767px) {
+
+  .ka main { width: 100%; padding-block-start: 20px; }
+  .ka-head { align-items: stretch; flex-direction: column; margin-bottom: 15px; }
+  .ka-refresh { flex-direction: row; font-size: 11px; }
+  .ka .ka-refresh button { font-size: 12px; padding-inline: 8px; }
+  .ka-tabs,.ka-controls { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; padding: 10px; }
+  .ka main .ka-tabs button { font-size: 12px; gap: 4px; border: 0; padding: 6px 0; border-radius: 8px; }
+  .ka main .ka-tabs button[aria-pressed=true] { background: #f6effc; }
+  .ka-controls select,.ka-controls input { font-size: 16px; padding-inline: 3px; }
+  .ka-grid { grid-template-columns: minmax(0,1fr); margin-block: 14px; gap: 14px; }
+  .ka-panel,.ka .listing-photo { padding: 16px; }
+  .ka-fields { grid-template-columns: 1fr; }
+
+}
+
+@media (max-width: 980px) {
+  .ka-detail { grid-template-columns: minmax(0, 1fr); }
+  .ka .listing-photo__stage { height: min(74vw, 410px); }
+}

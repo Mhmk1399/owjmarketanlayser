@@ -1,6 +1,6 @@
 import { useAnalyticsSession } from "./AuthGate.jsx";
 import { ListingAssignment, useListingAssignments } from "./ListingAssignment.jsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AppFooter,
   AppHeader,
@@ -15,17 +15,18 @@ import NeshanListingMap from "./NeshanListingMap.jsx";
 import ListingImageGallery from "./ListingImageGallery.jsx";
 import ListingDecisionSummary from "./ListingDecisionSummary.jsx";
 import ListingEvidence from "./ListingEvidence.jsx";
-import DivarConnection from "./DivarConnection.jsx";
+import BuyerMatches from "./BuyerMatches.jsx";
 import { describeListingEvidence } from "../../src/api/listingEvidence.js";
 import { scoreExplanation } from "./scoreExplanation.js";
+import { amenityLabels, listingPriceRows, listingText, listingTitle } from "./listingLabels.js";
+
+const DivarConnection = lazy(() => import("./DivarConnection.jsx"));
 
 const advertiserLabels = {
   personal: "فایل شخصی",
   "real-estate-business": "مشاور املاک",
   unknown: "نامشخص",
 };
-
-import { amenityLabels, listingPriceRows, listingText, listingTitle } from "./listingLabels.js";
 
 const detailLabels = {
   deedType: "نوع سند",
@@ -67,9 +68,9 @@ const publicationDateTime = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
 function displayPublication(publication, firstSeenAt) {
   const value = publication?.at || publication?.text || firstSeenAt;
   const firstSeenFallback =
-    publication?.source === "first-seen-fallback" ||
+    publication?.firstSeenFallback || publication?.source === "first-seen-fallback" ||
     (!publication?.at && !publication?.text && firstSeenAt);
-  if (!value) return "زمان ثبت در منبع درج نشده است";
+  if (!value) return "زمان ثبت نامشخص";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T|\s|$)/.test(value)) {
     const parsed = new Date(value);
     if (!Number.isNaN(parsed.valueOf())) {
@@ -146,6 +147,18 @@ const DETAIL_CSS = `
   transition: color .18s ease;
 }
 .owj-detail-page .saved-detail-breadcrumb a:hover { color: ${T.primary}; }
+.owj-detail-page a.saved-source-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: ${T.primaryBg};
+  color: ${T.primary};
+  font-size: 14px;
+  font-weight: 700;
+  text-underline-offset: 4px;
+}
+.owj-detail-page a.saved-source-link:hover { text-decoration: underline; }
 .owj-detail-page .saved-detail-breadcrumb span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -984,10 +997,7 @@ function ListingDescription({ description }) {
 }
 
 export default function SavedListingDetailPage({ token }) {
-  const { catalogOnly, session } = useAnalyticsSession();
-  const canOperate = session?.scopes?.some((scope) =>
-    ["analytics:operate", "analytics:admin"].includes(scope),
-  );
+  const { catalogOnly, session, isSuperadmin } = useAnalyticsSession();
   injectGlobalCSS();
   const [listing, setListing] = useState(null);
   const [error, setError] = useState(null);
@@ -997,16 +1007,18 @@ export default function SavedListingDetailPage({ token }) {
   const [scoreDetail, setScoreDetail] = useState(null);
   const [scenarioScores, setScenarioScores] = useState([]);
   const [scoreLoading, setScoreLoading] = useState(true);
+  const [matchCount, setMatchCount] = useState(null);
 
   const comparables = scoreDetail?.listing?.evidence?.comparables || [];
   const assignments = useListingAssignments([
-    token,
+    listing?.token,
     ...comparables.map((item) => item.token),
   ]);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/listings/${encodeURIComponent(token)}`, {
+    fetch(`/api/catalog/${encodeURIComponent(token)}`, {
+      credentials: "same-origin", cache: "no-store",
       signal: controller.signal,
       headers: { accept: "application/json" },
     })
@@ -1021,23 +1033,38 @@ export default function SavedListingDetailPage({ token }) {
               ),
             ),
       )
-      .then(setListing)
+      .then((record) => {
+        if (controller.signal.aborted) return;
+        if (record.token !== token) {
+          window.history.replaceState(window.history.state, "", "/listing/" + encodeURIComponent(record.token) + window.location.hash);
+        }
+        setListing(record);
+      })
       .catch((caught) => {
         if (caught.name !== "AbortError") setError(caught.message);
       });
     return () => controller.abort();
   }, [token]);
 
+  const scoreToken = listing?.token;
+  const scoreStatus = listing?.listingEvidence?.score?.status;
   useEffect(() => {
+    if (!scoreToken) return;
+    if (scoreStatus === "insufficient-data" || scoreStatus === "not-scored") {
+      setScoreLoading(false);
+      setScoreDetail(null);
+      setScenarioScores([]);
+      return;
+    }
     const controller = new AbortController();
     setScoreLoading(true);
     Promise.all([
-      fetch(`/score-details/${encodeURIComponent(token)}`, {
+      fetch(`/score-details/${encodeURIComponent(scoreToken)}`, {
         signal: controller.signal,
       }).then((response) => (response.ok ? response.json() : null)),
       catalogOnly
         ? { scores: [] }
-        : fetch(`/listings/${encodeURIComponent(token)}/scenario-scores`, {
+        : fetch(`/listings/${encodeURIComponent(scoreToken)}/scenario-scores`, {
             signal: controller.signal,
           }).then((response) => (response.ok ? response.json() : { scores: [] })),
     ])
@@ -1052,14 +1079,14 @@ export default function SavedListingDetailPage({ token }) {
         if (!controller.signal.aborted) setScoreLoading(false);
       });
     return () => controller.abort();
-  }, [token, catalogOnly]);
+  }, [scoreToken, scoreStatus, catalogOnly]);
 
   const refetch = async () => {
     setRefetching(true);
     setRefetchStatus("");
     try {
       const response = await fetch(
-        `/listings/${encodeURIComponent(token)}/refetch`,
+        `/listings/${encodeURIComponent(listing.token)}/refetch`,
         { method: "POST", headers: { accept: "application/json" } },
       );
       const payload = await response.json();
@@ -1083,7 +1110,7 @@ export default function SavedListingDetailPage({ token }) {
     setRefetchStatus("");
     try {
       const response = await fetch(
-        `/listings/${encodeURIComponent(token)}/nearby-places`,
+        `/listings/${encodeURIComponent(listing.token)}/nearby-places`,
         { method: "POST", headers: { accept: "application/json" } },
       );
       const payload = await response.json();
@@ -1148,6 +1175,9 @@ export default function SavedListingDetailPage({ token }) {
 
   const property = listing.property || {};
   const title = listingTitle(listing.title);
+  const provider = isSuperadmin ? listing.source?.provider : null;
+  const divar = provider === "divar";
+  const kashanoId = provider === "kashano" && /^kashano_([A-Za-z0-9_-]{1,192})$/.exec(listing.token)?.[1];
   const pricing = listing.pricing || {};
   const [[primaryLabel, primaryPrice], [secondaryLabel, secondaryPrice]] = listingPriceRows(listing);
   const scoreFacts = scoreDetail?.listing?.scores;
@@ -1172,12 +1202,13 @@ export default function SavedListingDetailPage({ token }) {
         <nav className="saved-detail-breadcrumb" aria-label="مسیر صفحه">
           <a href="/catalog">آگهی‌ها</a>
           <span aria-hidden="true">‹</span>
-          <span>{persianText(listing.neighborhood || listing.token)}</span>
+          <span>{persianText(listing.neighborhood || title)}</span>
         </nav>
 
         <header className="saved-detail-hero">
           <div>
             <div className="catalog-tags">
+              {(divar || provider === "kashano") && <span className="status-pill">{divar ? "دیوار" : "کاشانو"}</span>}
               <span className="status-pill status-pill--active">
                 {persianText(
                   advertiserLabels[listing.advertiserType] || "نامشخص",
@@ -1232,7 +1263,13 @@ export default function SavedListingDetailPage({ token }) {
             <span>{primaryLabel}</span>
             <strong>{formatMoney(primaryPrice)}</strong>
             <small>{secondaryLabel} {formatMoney(secondaryPrice)}</small>
-            {canOperate && (
+            {kashanoId && <a className="saved-source-link" href={`/kashano/${encodeURIComponent(kashanoId)}`}>
+              اطلاعات تماس و جزئیات کاشانو
+            </a>}
+            {divar && /^https:\/\/(?:www\.)?divar\.ir\/v\//i.test(listing.url) && (
+              <a className="saved-source-link" href={listing.url} target="_blank" rel="noopener noreferrer">مشاهده در دیوار</a>
+            )}
+            {divar && (
               <button type="button" onClick={refetch} disabled={refetching}>
                 <Icon name="refresh" size={16} />
                 {refetching ? "در حال دریافت…" : "دریافت دوباره جزئیات"}
@@ -1244,13 +1281,14 @@ export default function SavedListingDetailPage({ token }) {
           </aside>
         </header>
 
-        <DivarConnection
-          key={`${session?.subject || "anonymous"}:${token}`}
-          token={token}
-        />
+        {divar && (
+          <Suspense fallback={<p role="status">در حال بارگذاری بخش تماس…</p>}>
+            <DivarConnection key={`${session?.subject}:${listing.token}`} token={listing.token} />
+          </Suspense>
+        )}
 
         <ListingAssignment
-          token={token}
+          token={listing.token}
           assignments={assignments}
           removed={listing.lifecycle?.status === "removed"}
         />
@@ -1293,6 +1331,7 @@ export default function SavedListingDetailPage({ token }) {
           <a href="#owj-map">موقعیت روی نقشه</a>
           {scored && <a href="#owj-score">تحلیل امتیاز</a>}
           {scored && <a href="#owj-comparables">خانه‌های مشابه</a>}
+          {matchCount > 0 && <a href="#owj-matches">خریداران من ({formatNumber(matchCount)})</a>}
         </nav>
 
         <div className="saved-detail-grid">
@@ -1423,7 +1462,7 @@ export default function SavedListingDetailPage({ token }) {
                   <article key={item.token}>
                     <div className="comparable-identity">
                       <span>{persianText(item.neighborhood)}</span>
-                      <a href={`/listing/${item.token}`}>
+                      <a href={`/listing/${encodeURIComponent(item.token)}`}>
                         {persianText(listingTitle(item.title))}
                       </a>
                       <small>
@@ -1457,7 +1496,7 @@ export default function SavedListingDetailPage({ token }) {
                 <h2>موقعیت و حمل‌ونقل عمومی</h2>
                 <p>مختصات عمومی آگهی ممکن است تقریبی باشد.</p>
               </div>
-              {canOperate && (
+              {divar && (
                 <button
                   className="nearby-refresh"
                   type="button"
@@ -1566,7 +1605,6 @@ export default function SavedListingDetailPage({ token }) {
             <p>
               نوع آگهی‌دهنده از روی برچسب و متن آگهی تشخیص داده می‌شود.
               عبارت‌هایی مثل «املاک تماس نگیرد» به‌تنهایی نشانهٔ مشاور بودن نیستند.
-              در این طبقه‌بندی اطلاعات تماس ذخیره نمی‌شود.
             </p>
           </section>
 
@@ -1591,17 +1629,17 @@ export default function SavedListingDetailPage({ token }) {
             </div>
           </section>
 
-          <section className="saved-panel saved-panel--facts">
-            <h2>مکان و منبع</h2>
+          <section className={`saved-panel saved-panel--facts${isSuperadmin && listing.extraction ? "" : " saved-panel--wide"}`}>
+            <h2>موقعیت ملک</h2>
             <dl className="saved-stack">
               <Fact label="شهر" value={listing.city} />
               <Fact label="محله" value={listing.neighborhood} />
               <Fact label="دقت مختصات" value={listing.coordinates?.accuracy} />
-              <Fact label="منبع استخراج" value={listing.extraction?.source} />
+              {isSuperadmin && listing.extraction?.source && <Fact label="منبع استخراج" value={listing.extraction.source} />}
             </dl>
           </section>
 
-          <section className="saved-panel">
+          {isSuperadmin && listing.extraction && <section className="saved-panel">
             <h2>پوشش استخراج</h2>
             <div className="coverage-meter">
               <span
@@ -1617,7 +1655,7 @@ export default function SavedListingDetailPage({ token }) {
               {formatNumber(listing.extraction?.presentFields?.length || 0)}{" "}
               فیلد کلیدی موجود است.
             </p>
-          </section>
+          </section>}
 
           {!!listing.attributes?.length && (
             <section className="saved-panel saved-panel--wide">
@@ -1633,6 +1671,7 @@ export default function SavedListingDetailPage({ token }) {
               </dl>
             </section>
           )}
+          {!catalogOnly && session?.subject && <BuyerMatches key={`${session.subject}:${listing.token}`} token={listing.token} onCount={setMatchCount} />}
         </div>
       </main>
       <AppFooter />

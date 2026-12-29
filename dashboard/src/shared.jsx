@@ -413,6 +413,7 @@ export function injectGlobalCSS() {
 /* Icon: original name-to-SVG mapping preserved. */
 export function Icon({ name, size = 20 }) {
   const paths = {
+    home: <path d="M3 10 12 3l9 7v11h-7v-7h-4v7H3z" />,
     sim: <path d="M5 4a2 2 0 0 1 2-2h7l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2ZM9 11h6v7H9zM9 14h6M12 14v4" />,
     menu: <path d="M3 6h18M3 12h18M3 18h18" />,
     search: <><circle cx="10" cy="10" r="6.5" /><path d="m15 15 6 6" /></>,
@@ -512,22 +513,18 @@ export function Icon({ name, size = 20 }) {
 
 const NAV_LINKS = [
   { key: "listings", label: "آگهی‌ها", href: "/catalog", icon: "building" },
-  { key: "matching", label: "تطبیق تقاضا", href: "/buyer-matching", icon: "search" },
+  { key: "kashano", label: "آگهی‌های کاشانو", mobileLabel: "کاشانو", href: "/kashano", icon: "home", admin: true },
+  { key: "numbers", label: "وضعیت شماره‌های منبع", mobileLabel: "شماره‌ها", href: "/catalog?tab=numbers", icon: "sim", admin: true },
   { key: "overview", label: "نمای کلی", href: "/", icon: "activity" },
-  { key: "locations", label: "کاوش مناطق", href: "/explore/tehran", icon: "location" },
   { key: "analytics", label: "تحلیل امتیاز", href: "/score-analytics", icon: "trend" },
   { key: "workshop", label: "کارگاه امتیاز", href: "/score-workshop", icon: "sliders" },
-  { key: "quality", label: "کیفیت داده", href: "/data-quality", icon: "database" },
+  { key: "quality", label: "کیفیت داده", href: "/data-quality", icon: "database", admin: true },
 ];
-
-const NUMBER_STATUS = {
-  key: "numbers", label: "وضعیت شماره‌های منبع", mobileLabel: "شماره‌ها",
-  href: "/catalog?tab=numbers", icon: "sim",
-};
 
 function MobileNavigation({ activeKey, links }) {
   const menu = useRef(null);
   const title = useId();
+  const overflow = links.length > 4;
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767px)");
     const closeOnDesktop = () => { if (!media.matches && menu.current?.open) menu.current.close(); };
@@ -541,23 +538,23 @@ function MobileNavigation({ activeKey, links }) {
   );
   return createPortal(<>
     <nav className="market-dock" aria-label="ناوبری اصلی موبایل">
-      <div className="market-dock__items">
-        {links.slice(0, 3).map(linkTo)}
-        <button type="button" aria-haspopup="dialog" aria-controls={title + "-menu"}
+      <div className="market-dock__items" style={{ gridTemplateColumns: `repeat(${Math.min(4, links.length)}, minmax(0, 1fr))` }}>
+        {(overflow ? links.slice(0, 3) : links).map(linkTo)}
+        {overflow && <button type="button" aria-haspopup="dialog" aria-controls={title + "-menu"}
           data-current={links.slice(3).some(link => link.key === activeKey) || undefined}
           onClick={() => menu.current.showModal()}>
           <Icon name="menu" size={19} /><span>بیشتر</span>
-        </button>
+        </button>}
       </div>
     </nav>
-    <dialog id={title + "-menu"} ref={menu} className="market-menu" aria-labelledby={title}>
+    {overflow && <dialog id={title + "-menu"} ref={menu} className="market-menu" aria-labelledby={title}>
       <div className="market-menu__body">
         <header><h2 id={title}>بخش‌های بیشتر</h2>
           <button type="button" autoFocus aria-label="بستن منو" onClick={() => menu.current.close()}><Icon name="close" /></button>
         </header>
         <nav aria-label="بخش‌های بیشتر">{links.slice(3).map(linkTo)}</nav>
       </div>
-    </dialog>
+    </dialog>}
   </>, document.body);
 }
 
@@ -566,16 +563,18 @@ export function AppNavigation({ active, className = "" }) {
     injectGlobalCSS();
   }, []);
 
-  const { session, catalogOnly } = useAnalyticsSession();
-  const links = !catalogOnly && session?.scopes?.includes("analytics:admin")
-    ? [NAV_LINKS[0], NUMBER_STATUS, ...NAV_LINKS.slice(1)]
-    : NAV_LINKS;
+  const { session, catalogOnly, isSuperadmin } = useAnalyticsSession();
+  const links = NAV_LINKS.filter(link => {
+    if (catalogOnly) return link.key === "listings";
+    if (link.admin) return isSuperadmin;
+    if (link.key === "workshop") return isSuperadmin || session?.scopes?.includes("analytics:operate");
+    return true;
+  });
   const pathname = typeof window === "undefined" ? "/" : window.location.pathname;
   const activeKey = active ?? (
     pathname === "/catalog" || pathname.startsWith("/listing/") ? "listings" :
-    pathname === "/buyer-matching" ? "matching" :
-    pathname.startsWith("/explore") ? "locations" :
-    NAV_LINKS.find((link) => link.href === pathname)?.key
+    pathname === "/kashano" || pathname.startsWith("/kashano/") ? "kashano" :
+    links.find((link) => link.href === pathname)?.key
   );
   const renderLink = (link) => (
     <a
@@ -590,7 +589,7 @@ export function AppNavigation({ active, className = "" }) {
 
   return (
     <><nav className={`owj-app-header__nav ${className}`.trim()} aria-label="ناوبری اصلی">
-      {renderLink(NAV_LINKS[0])}
+      {renderLink(links[0])}
       <div className="owj-app-header__nav-scroll">
         {links.slice(1).map(renderLink)}
       </div>
@@ -614,7 +613,7 @@ export function AppHeader({ active }) {
           </span>
         </a>
 
-        {!catalogOnly && <AppNavigation active={active} />}
+        <AppNavigation active={active} />
         {session ? (
           <button type="button" className="owj-app-header__logout" onClick={() => void logout()}
             aria-label="خروج از سامانه تحلیل بازار">
@@ -630,7 +629,7 @@ export function AppFooter() {
   return (
     <footer className="owj-app-footer">
       <span>
-        <strong>اوج ملک</strong> · تحلیل بازار مسکن · فقط داده‌های عمومی
+        <strong>اوج ملک</strong> · تحلیل بازار مسکن
       </span>
       <span>امتیازها ابزارهای تصمیم‌گیری آزمایشی هستند، نه توصیه سرمایه‌گذاری.</span>
     </footer>

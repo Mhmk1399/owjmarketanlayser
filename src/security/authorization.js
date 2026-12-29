@@ -1,6 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 
 export const DIVAR_ACCOUNTS_PATH = "/api/admin/divar-pool";
+export const KASHANO_CATALOG_PATH = "/api/admin/kashano";
+export const isKashanoPath = path => path === KASHANO_CATALOG_PATH || path.startsWith(KASHANO_CATALOG_PATH + "/");
+export const isCatalogPath = path => path === "/api/catalog" || path.startsWith("/api/catalog/");
 export const SMS_WEBHOOK_PATH = "/api/sms-webhook";
 
 const ROLE_RANK = Object.freeze({ consultant: 1, analyst: 2, administrator: 3 });
@@ -24,8 +27,7 @@ const CONSULTANT_OPERATIONS = [
 ];
 
 const ANALYST_OPERATIONS = [
-  ["GET", /^\/(?:dashboard|data-quality-data|score-analytics-data|score-workshop-data)$/],
-  ["GET", /^\/data-quality$/],
+  ["GET", /^\/(?:dashboard|score-analytics-data|score-workshop-data)$/],
   ["GET", /^\/(?:model-versions|training-runs|model-drift|scoring-scenarios|scoring-report)$/],
   ["GET", /^\/scoring-scenarios\/[A-Za-z0-9_-]+\/scores$/],
   ["GET", /^\/listings\/[A-Za-z0-9_-]+\/(?:score-history|scenario-scores|history|analysis)$/],
@@ -64,8 +66,12 @@ export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {})
   if (pathname === SMS_WEBHOOK_PATH) {
     return { audience: "public", role: "public" }; // <-- ADD THIS
   }
-  if (pathname === DIVAR_ACCOUNTS_PATH) {
+  if (pathname === DIVAR_ACCOUNTS_PATH || isKashanoPath(pathname) ||
+      pathname === "/data-quality-data" || pathname === "/data-quality") {
     return { audience: "web-admin", role: "administrator", requiredScope: "analytics:admin" };
+  }
+  if (isCatalogPath(pathname) || /^\/score-details\/p_[a-f0-9]{24}$/.test(pathname)) {
+    return { audience: "web-staff", role: "consultant", requiredScope: "analytics:catalog" };
   }
   if (pathname.startsWith("/internal/v1/")) return { audience: "service", role: "web-market-read" };
   if (method === "POST" && (pathname === "/listing-assignments/summary" || pathname === "/listing-assignments/assign")) {
@@ -74,9 +80,6 @@ export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {})
   if (matches(ADMIN_MUTATIONS, method, pathname)) return { audience: "human", role: "administrator", requiredScope: "analytics:admin", forceFresh: true };
   if (matches(OPERATOR_MUTATIONS, method, pathname)) return { audience: "human", role: "administrator", requiredScope: "analytics:operate", forceFresh: true };
   if (matches(CONSULTANT_OPERATIONS, method, pathname)) return { audience: "human", role: "consultant", requiredScope: "analytics:read" };
-  if (pathname === "/data-quality" && method === "GET" && String(accept).includes("text/html")) {
-    return { audience: "human", role: "analyst", requiredScope: "analytics:read" };
-  }
   if (matches(ANALYST_OPERATIONS, method, pathname)) return { audience: "human", role: "analyst", requiredScope: "analytics:read" };
   if (matches(PUBLIC_OPERATIONS, method, pathname)) return { audience: "public", role: "public" };
   // New or misspelled routes never become public by omission. Unknown reads

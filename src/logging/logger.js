@@ -7,6 +7,7 @@ const PHONE_LIKE = /(?<!\d)(?:(?:\+98|0098|0)[\d -]{9,16}\d)(?!\d)/g;
 const EMAIL_LIKE = /[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g;
 
 function sanitize(value, seen = new WeakSet()) {
+  if (value instanceof Date) return value.toJSON();
   if (typeof value === "string") {
     return value.replace(PHONE_LIKE, "[redacted-phone]").replace(EMAIL_LIKE, "[redacted-email]");
   }

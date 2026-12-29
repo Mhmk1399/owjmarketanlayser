@@ -7,8 +7,9 @@ import { DivarAccount } from "../src/models/divarAccount.js";
 const origin = "https://analytics.example.test";
 const phone = "09000000001";
 
-async function setup(t) {
+async function setup(t, path = "/api/admin/divar-pool", store = {}) {
   const logged = [];
+  const onboard = t.mock.fn(async () => {});
   let scopes = ["analytics:admin"];
   const identity = new AnalyticsIdentityAdapter({
     enabled: true, dashboardOrigin: origin, sessionSecret: "test-only-analytics-session-secret",
@@ -22,21 +23,83 @@ async function setup(t) {
   });
   const log = (...args) => logged.push(args);
   const server = createAnalyticsServer({
-    identityAdapter: identity, store: {}, analytics: {}, crawler: {},
+    identityAdapter: identity, onboardDivarAccount: onboard, store, analytics: {}, crawler: {},
     config: { paths: {}, security: { operatorToken: "test-operator" } },
     logger: { info: log, warn: log, error: log },
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const url = "http://127.0.0.1:" + server.address().port + "/api/admin/divar-pool";
+  const url = "http://127.0.0.1:" + server.address().port + path;
   function request(method = "GET", headers = {}, body) {
     return fetch(url, {
       method, body,
       headers: { origin, cookie: "owj_analytics_session=demo", "content-type": "application/json", ...headers },
     });
   }
-  return { request, logged, role: value => { scopes = value; } };
+  return { request, logged, onboard, role: value => { scopes = value; } };
 }
+
+test("Kashano catalog requires Web admin access and only serves read-only data", async t => {
+  const store = {};
+  const { request, role, logged } = await setup(t, "/api/admin/kashano", store);
+  assert.equal((await request("GET", { cookie: "", authorization: "Bearer test-operator" })).status, 401);
+  role(["analytics:read", "analytics:catalog"]);
+  assert.equal((await request()).status, 403);
+  role(["analytics:admin"]);
+  assert.equal((await request("POST")).status, 405);
+  const unavailable = await request();
+  assert.equal(unavailable.status, 503);
+  const { requestId } = await unavailable.json();
+  assert.ok(requestId);
+  assert.ok(logged.some(([event, , data]) => event === "kashano.catalog.failed" &&
+    data.requestId === requestId && data.operation === "list" && data.reason === "mongo-not-connected"));
+  store.mongo = { connection: { db: { collection(name) {
+    assert.ok(["kashano_jobs", "kashano_state"].includes(name));
+    return { aggregate: () => ({ toArray: async () => [{ rows: [], counts: [] }] }), findOne: async () => null };
+  } } } };
+  const response = await request();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal((await response.json()).totals.all, 0);
+});
+
+test("Kashano query errors correlate with logs without disclosing Mongo errors", async t => {
+  const db = { collection() {
+    return {
+      aggregate: () => ({ toArray: async () => {
+        throw Object.assign(new Error("private Mongo error contents"), { name: "MongoServerError", code: 50 });
+      } }),
+      findOne: async () => null,
+    };
+  } };
+  const { request, logged } = await setup(t, "/api/admin/kashano?status=all&q=&page=1&sort=latest&deal=&missing=",
+    { mongo: { connection: { db } } });
+  const response = await request();
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.ok(body.requestId);
+  const warning = logged.find(([event]) => event === "kashano.catalog.failed");
+  assert.deepEqual(warning[2], { requestId: body.requestId, operation: "list", reason: "mongo-timeout", code: 50 });
+  assert.doesNotMatch(JSON.stringify({ body, logged }), /private Mongo error contents/);
+});
+
+test("Kashano details require a current Web admin session even for a known ID", async t => {
+  const { request, role, logged } = await setup(t, "/api/admin/kashano/abc");
+  assert.equal((await request("GET", { cookie: "" })).status, 401);
+  assert.equal((await request("GET", { cookie: "", authorization: "Bearer test-operator" })).status, 401);
+  role(["analytics:read", "analytics:catalog", "analytics:operate"]);
+  assert.equal((await request()).status, 403);
+  role(["analytics:admin"]);
+  assert.equal((await request("POST")).status, 405);
+  const unavailable = await request();
+  assert.equal(unavailable.status, 503);
+  const { requestId } = await unavailable.json();
+  assert.ok(requestId);
+  assert.ok(logged.some(([event, , data]) => event === "kashano.catalog.failed" &&
+    data.requestId === requestId && data.operation === "detail"));
+  role([]);
+  assert.equal((await request()).status, 403);
+});
 
 test("only current Web superadmins can read or remove numbers", async t => {
   const { request, role } = await setup(t);
@@ -98,24 +161,18 @@ test("database failure is sanitized", async t => {
   assert.doesNotMatch(await res.text() + JSON.stringify(logged), /sensitive test value/);
 });
 
-test("number registration accepts only a phone and never overwrites an existing record", async t => {
-  const { request, logged } = await setup(t);
-  const write = t.mock.method(DivarAccount, "updateOne", async () => ({ upsertedCount: 1 }));
+test("number registration only initiates verification for a valid phone", async t => {
+  const { request, logged, onboard } = await setup(t);
   const body = JSON.stringify({ phone });
   assert.equal((await request("POST", { origin: "https://other.invalid" }, body)).status, 403);
   for (const invalid of [{ phone: "123" }, { phone, status: "active" }, { phone: [phone] }, null]) {
     assert.equal((await request("POST", {}, JSON.stringify(invalid))).status, 400);
   }
-  assert.equal(write.mock.callCount(), 0);
+  assert.equal(onboard.mock.callCount(), 0);
   const res = await request("POST", {}, body);
-  assert.equal(res.status, 201);
-  assert.deepEqual(await res.json(), { ok: true, status: "unverified" });
-  const [filter, change, options] = write.mock.calls[0].arguments;
-  assert.deepEqual(filter, { phone });
-  assert.deepEqual(Object.keys(change), ["$setOnInsert"]);
-  assert.equal(change.$setOnInsert.status, "unverified");
-  assert.equal(options.upsert, true);
-  write.mock.mockImplementation(async () => ({ upsertedCount: 0 }));
-  assert.equal((await request("POST", {}, body)).status, 409);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, status: "pending_verification" });
+  assert.equal(onboard.mock.callCount(), 1);
+  assert.deepEqual(onboard.mock.calls[0].arguments, [phone]);
   assert.ok(!JSON.stringify(logged).includes(phone));
 });

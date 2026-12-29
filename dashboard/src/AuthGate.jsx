@@ -2,7 +2,27 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { disconnectPush, useDevicePush } from "./useDevicePush.js";
 import { MarketPushBanner } from "./MarketPush.jsx";
 
-const SessionContext = createContext({ session: null, logout: async () => {} });
+const SessionContext = createContext({ session: null, isSuperadmin: false, logout: async () => {} });
+export const KASHANO_ROUTE = /^\/kashano(?:\/([A-Za-z0-9_-]{1,192}))?\/?$/;
+export const LISTING_ROUTE = /^\/listing\/([A-Za-z0-9_-]{1,200})\/?$/;
+
+function marketTarget(path) {
+  if (typeof path !== "string") return null;
+  if (path.startsWith("/catalog?") && path.length <= 4096) {
+    const query = new URLSearchParams(path.slice("/catalog?".length));
+    if (!query.has("tab")) return "/catalog?" + query.toString();
+  }
+  if (path === "/catalog?tab=kashano") return "/kashano";
+  if (/^\/explore(?:\/[^/]*)?\/?$/.test(path)) return "/catalog?map=1";
+  if (/^\/buyer-matching\/?$/.test(path)) return "/catalog";
+  if (["/catalog", "/catalog?map=1", "/catalog?tab=numbers", "/data-quality"].includes(path)
+    || KASHANO_ROUTE.test(path) || LISTING_ROUTE.test(path)) return path;
+  return null;
+}
+
+function isAdmin(session) {
+  return session?.scopes?.includes("analytics:admin") === true && !session.scopes.includes("analytics:catalog");
+}
 
 function base64Url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
@@ -58,8 +78,20 @@ export default function AuthGate({ children }) {
 
   useEffect(() => {
     let cancelled = false;
+    function authenticated(session) {
+      if (cancelled) return;
+      const path = window.location.pathname.replace(/\/$/, "");
+      const adminPage = KASHANO_ROUTE.test(path) || path === "/data-quality" ||
+        (path === "/catalog" && new URLSearchParams(window.location.search).get("tab") === "numbers");
+      if (adminPage && !isAdmin(session)) history.replaceState({}, "", "/catalog");
+      setState({ kind: "authenticated", session });
+    }
     async function bootstrap() {
       try {
+        const path = window.location.pathname;
+        const query = new URLSearchParams(window.location.search);
+        const next = path === "/catalog" && query.get("tab") === "kashano" ? "/kashano" : marketTarget(path);
+        if (next && next !== path) history.replaceState({}, "", next);
         if (window.location.pathname === "/auth/callback") {
           const parameters = new URLSearchParams(window.location.search);
           const code = parameters.get("code");
@@ -70,9 +102,8 @@ export default function AuthGate({ children }) {
             throw Object.assign(new Error("پاسخ ورود با درخواست این مرورگر مطابقت ندارد."), { code: "invalid-authentication-state" });
           }
           sessionStorage.removeItem("owj.analytics.auth");
-          if (pending.marketTarget === "/catalog?tab=numbers" || /^\/listing\/[a-z\d_-]{1,200}$/i.test(pending.marketTarget || "")) {
-            history.replaceState({}, "", pending.marketTarget);
-          }
+          const target = marketTarget(pending.marketTarget);
+          if (target) history.replaceState({}, "", target);
           const response = await fetch("/auth/v1/analytics/session", {
             method: "POST", credentials: "same-origin",
             headers: { accept: "application/json", "content-type": "application/json" },
@@ -81,7 +112,7 @@ export default function AuthGate({ children }) {
           const body = await response.json().catch(() => ({}));
           if (cancelled) return;
           if (!response.ok) throw Object.assign(new Error(body.message || "ورود به سامانه تحلیل تکمیل نشد."), { code: body.error, status: response.status });
-          if (!cancelled) setState({ kind: "authenticated", session: body });
+          authenticated(body);
           return;
         }
 
@@ -92,15 +123,15 @@ export default function AuthGate({ children }) {
         if (cancelled) return;
         if (!response.ok) throw Object.assign(new Error(body.message || "سرویس هویت وب در دسترس نیست."), { code: body.error, status: response.status });
         if (body.authenticated) {
-          if (!cancelled) setState({ kind: "authenticated", session: body });
+          authenticated(body);
           return;
         }
         if (started.current) return;
         started.current = true;
         const verifier = randomVerifier();
         sessionStorage.setItem("owj.analytics.auth", JSON.stringify({
-          state: body.state, verifier, redirectUri: body.redirectUri, marketTarget: window.location.pathname === "/catalog" && window.location.search === "?tab=numbers"
-            ? "/catalog?tab=numbers" : window.location.pathname,
+          state: body.state, verifier, redirectUri: body.redirectUri,
+          marketTarget: marketTarget(window.location.pathname + window.location.search) || marketTarget(window.location.pathname),
         }));
         const codeChallenge = await challenge(verifier);
         if (cancelled) return;
@@ -117,7 +148,8 @@ export default function AuthGate({ children }) {
         });
       }
     }
-    void bootstrap();
+    // Let Strict Mode clean up its first mount before consuming the single-use callback.
+    queueMicrotask(() => { if (!cancelled) void bootstrap(); });
     return () => { cancelled = true; };
   }, []);
 
@@ -125,6 +157,7 @@ export default function AuthGate({ children }) {
   const value = useMemo(() => ({
     session: state.session || null,
     catalogOnly: state.session?.scopes?.includes("analytics:catalog") === true,
+    isSuperadmin: isAdmin(state.session),
     async logout() {
       await Promise.race([disconnectPush(), new Promise(resolve => setTimeout(resolve, 1200))]);
       await fetch("/auth/v1/analytics/logout", { method: "POST", credentials: "same-origin",

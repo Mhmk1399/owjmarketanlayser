@@ -1,3 +1,4 @@
+import { divarScope } from "../src/collector/listingSource.js";
 import "dotenv/config";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -32,7 +33,7 @@ await mongoose.connect(process.env.MONGODB_URI, {
 
 try {
   const startedAt = new Date().toISOString();
-  const query = Listing.find({}).sort({ token: 1 });
+  const query = Listing.find(divarScope).sort({ token: 1 });
   if (dryRun) query.select("token description advertiserType advertiserSignals");
   const original = (await query.lean())
     .map(({ _id, ...listing }) => JSON.parse(JSON.stringify(listing)));

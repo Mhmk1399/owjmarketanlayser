@@ -178,13 +178,24 @@ const nearbyPlaceSchema = new Schema(
 export const listingSchema = new Schema(
   {
     schemaVersion: { type: String, required: true, enum: ["1.0.0", "2.0.0"] },
+    source: {
+      type: new Schema({
+        provider: { type: String, enum: ["divar", "kashano"], required: true },
+        externalId: { type: String, required: true, maxlength: 200, match: /^[A-Za-z0-9_-]+$/ },
+      }, strict),
+      immutable: true,
+      required: true,
+    },
     token: {
       type: String,
       required: true,
       immutable: true,
-      match: /^[A-Za-z0-9_-]+$/,
+      match: /^[A-Za-z0-9_-]{1,200}$/,
     },
-    url: { type: String, required: true, match: /^https?:\/\// },
+    url: {
+      type: String, default: null, match: /^https?:\/\//,
+      required() { return this.source?.provider !== "kashano"; },
+    },
     title: { type: String, required: true, trim: true },
     description: nullable(String),
     category: nullable(String),
@@ -346,6 +357,10 @@ export const listingSchema = new Schema(
 );
 
 listingSchema.index({ token: 1 }, { unique: true });
+listingSchema.index({ "source.provider": 1, "source.externalId": 1 }, {
+  name: "listing_source_identity", unique: true,
+  partialFilterExpression: { "source.externalId": { $type: "string" } },
+});
 listingSchema.index(
   { lastSeenAt: -1, token: 1 },
   { name: "listing_recent_cache_and_catalog" },

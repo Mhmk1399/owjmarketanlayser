@@ -1,366 +1,336 @@
-// backend/kashano/engine.js
-const kashanoService = require('./services/kashanoService');
-const KashanoLead = require('./models/KashanoLead');
-const config = require('./config');
+import { randomUUID, createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createClient, diagnostics, FeedError } from "./client.js";
+import { leadId, resolveAreas, service } from "./services/kashanoService.js";
+import { feedKey, inFeed } from "./feed.js";
+import { facts, mapDetail } from "./mapper.js";
+import { detailCoverage } from "./coverage.js";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const getRandomDelay = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-const isAuthError = (err) => [401, 403].includes(err?.response?.status);
+const leaseMs = 120000;
+const staleMs = 7 * 86400000;
+const later = ms => new Date(Date.now() + ms);
+const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/**
- * Safely converts Persian/Arabic numbers or strings to a JS Number.
- * Returns null if invalid or NaN (never returns NaN to avoid Mongoose CastErrors).
- */
-function cleanNumber(val) {
-  if (val === null || val === undefined || val === '') return null;
-  if (Array.isArray(val)) return cleanNumber(val[0]);
-  if (typeof val === 'number') return isNaN(val) ? null : val;
-
-  if (typeof val === 'string') {
-    const normalized = val
-      .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-      .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-      .replace(/[,\s،تومانریال]/g, '')
-      .trim();
-
-    const parsed = parseFloat(normalized);
-    return isNaN(parsed) ? null : parsed;
-  }
-
-  return null;
-}
-
-/**
- * Normalizes Persian/Arabic digits and strips non-numeric characters from phone numbers.
- */
-function cleanPhone(val) {
-  if (!val) return null;
-  const cleaned = String(val)
-    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-    .replace(/[^\d+]/g, '')
-    .trim();
-  return cleaned.length >= 8 ? cleaned : null;
-}
-
-/**
- * Removes null, undefined, and empty array keys so that list-feed updates
- * do not overwrite already-hydrated details (like phone numbers).
- */
-function compactForUpdate(obj) {
-  const out = {};
-  for (const [key, val] of Object.entries(obj)) {
-    if (val === null || val === undefined || val === '') continue;
-    if (Array.isArray(val) && val.length === 0) continue;
-    if (key === 'location' && (val.latitude == null || val.longitude == null)) continue;
-    out[key] = val;
-  }
-  return out;
-}
-
-/**
- * Calculates current Jalali (Shamsi) year dynamically.
- */
-function getCurrentJalaliYear() {
-  try {
-    const y = new Intl.DateTimeFormat('en-US-u-ca-persian', { year: 'numeric' }).format(new Date());
-    return parseInt(y, 10) || 1404;
-  } catch {
-    return 1404;
-  }
-}
-
-class KashanoEngine {
-  constructor() {
-    this.isRunning = false;
-  }
-
-  /**
-   * Normalizes both List view and Detail view items into the standard KashanoLead schema
-   */
-  normalizePayload(raw) {
-    const lead = raw.lead || {};
-    const contact = lead.contact || raw.contact || {};
-    const address = raw.address || {};
-    const price = lead.price || raw.price || {};
-    const facilities = Array.isArray(raw.facilities) ? raw.facilities : [];
-
-    // Kashano stores ID in lead._id or top-level _id
-    const id = lead._id || raw._id || raw.id || lead.id || raw.leadId;
-    if (!id) return null;
-
-    // Contacts
-    const phone = cleanPhone(contact.tel1) || cleanPhone(contact.tel2) || cleanPhone(raw.phone);
-    const secondaryPhone = cleanPhone(contact.tel2) !== phone ? cleanPhone(contact.tel2) : null;
-    const ownerName = contact.name || raw.ownerName || null;
-
-    // Descriptions: Kashano gives `lead.dscr` as an array of bullet strings
-    let description = '';
-    if (Array.isArray(lead.dscr)) {
-      description = lead.dscr.filter(Boolean).join('\n');
-    } else if (typeof lead.dscr === 'string') {
-      description = lead.dscr;
-    } else if (raw.description) {
-      description = raw.description;
-    }
-
-    // Amenities
-    const hasElevator = facilities.includes('ASANSOR');
-    const hasStorage = facilities.includes('ANBARI');
-    const hasBalcony = facilities.includes('BALKON');
-    const parkingCount = cleanNumber(raw.parking) || (facilities.includes('PARKING') ? 1 : 0);
-    const hasParking = parkingCount > 0;
-
-    // Age / Build Year calculation (e.g. 1393)
-    let buildYear = cleanNumber(raw.age);
-    let calculatedAge = null;
-    const currentJalaliYear = getCurrentJalaliYear();
-    if (buildYear && buildYear > 1300) {
-      calculatedAge = Math.max(0, currentJalaliYear - buildYear);
-    } else if (buildYear && buildYear <= 100) {
-      calculatedAge = buildYear;
-      buildYear = currentJalaliYear - calculatedAge;
-    }
-
-    // Floor extraction: Kashano stores floor as an array (e.g., [3])
-    const floor = cleanNumber(raw.floor);
-
-    // Area: In Kashano, area is stored in `sizeSubs`
-    const area = cleanNumber(raw.sizeSubs) || cleanNumber(raw.area) || cleanNumber(raw.size);
-
-    // District
-    const district = address.area?.name || (typeof address.area === 'string' ? address.area : null) || raw.district || '';
-
-    // Title fallback
-    const eTypeFarsi = raw.eType === 'APARTMENT' ? 'آپارتمان' : (raw.eType || 'ملک');
-    const title = raw.title || `${eTypeFarsi} ${area ? area + ' متری' : ''} ${district ? 'در ' + district : ''}`.trim();
-
-    return {
-      kashanoId: String(id),
-      code: lead.code ? String(lead.code) : null,
-      phone,
-      secondaryPhone,
-      ownerName,
-      eType: raw.eType || 'APARTMENT',
-      dealType: lead.dType || raw.dealType || 'SALE',
-      fillState: lead.fillState || null,
-      sanadState: raw.sanadState || null,
-      title,
-      description,
-      totalPrice: cleanNumber(price.total) || cleanNumber(raw.totalPrice),
-      unitPrice: cleanNumber(price.meter) || cleanNumber(raw.unitPrice),
-      depositPrice: cleanNumber(price.deposit) || cleanNumber(price.rahn) || cleanNumber(raw.depositPrice),
-      monthlyRent: cleanNumber(price.rent) || cleanNumber(price.ejareh) || cleanNumber(raw.monthlyRent),
-      canExchange: Boolean(price.canExchange),
-      area,
-      rooms: cleanNumber(raw.rooms),
-      buildYear,
-      age: calculatedAge,
-      floor,
-      floors: cleanNumber(raw.floors),
-      floorUnits: cleanNumber(raw.floorUnits),
-      phoneLines: cleanNumber(raw.phoneLines),
-      viewMaterial: raw.viewMaterial || null,
-      cabinet: raw.cabinet || null,
-      toilet: raw.toilet || null,
-      flooring: raw.flooring || null,
-      hasElevator,
-      hasParking,
-      parkingCount,
-      hasStorage,
-      hasBalcony,
-      facilities,
-      tasisat: Array.isArray(raw.tasisat) ? raw.tasisat : [],
-      direction: Array.isArray(raw.direction) ? raw.direction : [],
-      city: address.city || 'تهران',
-      state: address.state || 'تهران',
-      district,
-      areaID: address.areaID || address.area?.areaID || null,
-      street: address.generic || null,
-      plaq: address.plaq ? String(address.plaq) : null,
-      unitNo: address.unitNo ? String(address.unitNo) : null,
-      location: {
-        latitude: cleanNumber(address.latitude),
-        longitude: cleanNumber(address.longitude),
+export class Worker {
+  constructor(db, config, { signal, fetchImpl, logger, onProgress = () => {} } = {}) {
+    this.db = db;
+    this.config = config;
+    this.signal = signal;
+    this.logger = logger;
+    this.onProgress = onProgress;
+    this.api = service(createClient(config, {
+      signal, fetchImpl,
+      reserve: async interval => {
+        const wait = this.nextRequest - Date.now();
+        if (wait > 0) await sleep(wait, undefined, { signal });
+        this.nextRequest = later(interval);
+        await this.checkpoint({ nextRequest: this.nextRequest });
       },
-      sortTime: lead.sortTime ? new Date(lead.sortTime) : null,
-      isDetailFetched: Boolean(phone && area),
-      rawDetailPayload: raw,
-    };
+    }));
   }
 
-  /**
-   * Main crawl workflow (resilient against network timeouts)
-   */
-  async run({ maxPages = config.crawler.maxPagesPerRun, hydrateDetails = true } = {}) {
-    if (this.isRunning) {
-      console.log('[KashanoEngine] A crawl process is already in progress.');
-      return;
-    }
-
-    this.isRunning = true;
-    console.log('====================================================');
-    console.log('🚀 Starting Kashano Scraping Run');
-    console.log('====================================================');
-
-    try {
-      // Step 1: Check Filing Status
-      console.log('[KashanoEngine] Checking user filing subscription...');
-      const status = await kashanoService.checkFilingStatus();
-      console.log(`[KashanoEngine] Subscription: ${status.state || 'OK'} | Remaining Active Days: ${status.activeDays ?? 'N/A'}`);
-
-      if (status.state && status.state !== 'SERVICE_STATE_ACTIVE') {
-        console.error('[KashanoEngine] Subscription is not active. Aborting.');
-        return;
-      }
-
-      // Step 2: Ingest Leads (List View)
-      const batchSize = config.crawler.defaultBatchSize;
-      let totalSaved = 0;
-      let consecutiveFailures = 0;
-      const maxConsecutiveFailures = config.crawler.maxConsecutivePageFailures || 3;
-      const failedPages = [];
-
-      for (let page = 0; page < maxPages; page++) {
-        const offset = page * batchSize;
-        console.log(`[KashanoEngine] Fetching leads page ${page + 1} (Offset: ${offset})...`);
-
-        let items;
-        try {
-          const listData = await kashanoService.fetchLeadsList(offset, batchSize);
-          items = Array.isArray(listData) ? listData : (listData.leads || listData.items || []);
-          consecutiveFailures = 0;
-        } catch (err) {
-          if (isAuthError(err)) throw err;
-
-          consecutiveFailures++;
-          failedPages.push(page + 1);
-          console.warn(`[KashanoEngine] ⚠️ Page ${page + 1} failed (${err.message}). Skipping.`);
-
-          if (consecutiveFailures >= maxConsecutiveFailures) {
-            console.error(`[KashanoEngine] ${consecutiveFailures} consecutive pages failed. Aborting list ingestion.`);
-            break;
-          }
-          await sleep(getRandomDelay(3000, 6000));
-          continue;
-        }
-
-        if (!items || items.length === 0) {
-          console.log('[KashanoEngine] No more leads returned from API.');
-          break;
-        }
-
-        // Upsert without overwriting already-hydrated details
-        const bulkOps = items
-          .map((item) => this.normalizePayload(item))
-          .filter(Boolean)
-          .map((leadData) => {
-            const { kashanoId, isDetailFetched, rawDetailPayload, ...fields } = leadData;
-            const update = { $set: compactForUpdate(fields) };
-
-            // Only mark as fetched if the feed item already included complete info
-            if (isDetailFetched) {
-              update.$set.isDetailFetched = true;
-            } else {
-              update.$setOnInsert = { isDetailFetched: false };
-            }
-
-            return {
-              updateOne: {
-                filter: { kashanoId },
-                update,
-                upsert: true,
-              },
-            };
-          });
-
-        if (bulkOps.length > 0) {
-          const result = await KashanoLead.bulkWrite(bulkOps, { ordered: false });
-          const saved = result.upsertedCount + result.modifiedCount;
-          totalSaved += saved;
-          console.log(`[KashanoEngine] Page ${page + 1} processed. (New: ${result.upsertedCount} | Updated: ${result.modifiedCount})`);
-        }
-
-        if (items.length < batchSize) {
-          console.log('[KashanoEngine] Reached end of feed.');
-          break;
-        }
-
-        await sleep(getRandomDelay(1000, 2000));
-      }
-
-      console.log(`[KashanoEngine] Ingestion complete. Total items: ${totalSaved}` +
-        (failedPages.length ? ` | Skipped pages: ${failedPages.join(', ')}` : ''));
-
-      // Step 3: Hydrate Details (Full specs + Contact phones)
-      if (hydrateDetails) {
-        await this.hydratePendingLeads();
-      }
-
-    } catch (error) {
-      console.error('[KashanoEngine] Crawl cycle aborted due to error:', error.message);
-    } finally {
-      this.isRunning = false;
-      console.log('🏁 Kashano Scraping Run Finished.');
-    }
+  // Every commit writes the same lease document. A takeover conflicts with a
+  // stale transaction, including one that waited on a slow provider response.
+  async checkpoint(fields, session) {
+    const now = new Date();
+    const result = await this.db.state.updateOne({
+      _id: "feed", owner: this.owner, leaseUntil: { $gt: now },
+    }, { $set: { heartbeat: now, leaseUntil: later(leaseMs), ...fields } }, { session });
+    if (!result.matchedCount) throw new Error("lease-lost");
+    this.onProgress();
   }
 
-  /**
-   * Hydrates leads that are missing contact numbers or full specs
-   */
-  async hydratePendingLeads(batchLimit = 100) {
-    const maxAttempts = config.crawler.maxDetailAttempts || 3;
+  recordFailure(reason) {
+    const counts = this.stats.errors;
+    counts[reason] = (counts[reason] ?? 0) + 1;
+  }
 
-    const pendingLeads = await KashanoLead.find({
-      $or: [{ isDetailFetched: false }, { phone: null }],
-      fetchAttempts: { $lt: maxAttempts },
-    })
-      .sort({ sortTime: -1, createdAt: -1 })
-      .limit(batchLimit);
+  // Bring pre-archive jobs forward once. Keep ordinary pending work and its
+  // retry dates intact. The usual detail budget still limits provider calls.
+  async scheduleBackfill(feed) {
+    if (!this.db.records || feed.privateBackfillDone) return;
+    const { jobs, connection } = this.db;
+    const filter = { feedKey, ...(feed.privateCursor && { _id: { $gt: feed.privateCursor } }) };
+    const rows = await jobs.find(filter, { projection: { _id: 1 } }).sort({ _id: 1 }).limit(200).toArray();
+    await connection.transaction(async session => {
+      await jobs.updateMany({
+        feedKey, _id: { $in: rows.map(row => row._id) }, privateCapturedAt: null,
+        pending: false, dormant: { $ne: true },
+        $or: [{ saved: true }, { failure: "unsupported-category" }],
+      }, [{ $set: { due: { $ifNull: ["$fetchedAt", new Date(0)] } } }], { session });
+      await this.checkpoint({ privateCursor: rows.at(-1)?._id ?? null,
+        privateBackfillDone: rows.length < 200 }, session);
+    });
+  }
 
-    console.log(`[KashanoEngine] Found ${pendingLeads.length} leads pending detail hydration.`);
-
-    let ok = 0;
-    let failed = 0;
-
-    for (const [i, lead] of pendingLeads.entries()) {
-      const tag = `[${i + 1}/${pendingLeads.length}]`;
+  async discover(offset, head) {
+    const { batchSize, currency } = this.config;
+    const rows = await this.api.fetchLeadsList(offset, batchSize);
+    const now = new Date();
+    const unique = new Map();
+    const summaries = new Map();
+    let rejected = 0;
+    for (const raw of rows) {
       try {
-        lead.fetchAttempts += 1;
-
-        const detailData = await kashanoService.fetchLeadDetail(lead.kashanoId);
-        const normalized = this.normalizePayload(detailData);
-
-        if (normalized) {
-          Object.assign(lead, normalized);
-          lead.isDetailFetched = true;
-          lead.lastFetchedAt = new Date();
-          await lead.save();
-          ok++;
-
-          console.log(`[KashanoEngine] ${tag} ✔ ${lead.kashanoId} | Phone: ${lead.phone || 'N/A'} | Owner: ${lead.ownerName || 'N/A'} | Area: ${lead.area ?? '?'}m² | Price: ${lead.totalPrice ? (lead.totalPrice / 1e7).toLocaleString() + 'M T' : 'N/A'}`);
-        } else {
-          failed++;
-          await lead.save();
-          console.warn(`[KashanoEngine] ${tag} ⚠️ Unrecognized detail payload for lead: ${lead.kashanoId}`);
+        const id = leadId(raw);
+        if (!inFeed(raw, this.areas)) throw new FeedError("outside-feed");
+        if (this.db.records) summaries.set(id, raw);
+        let summary;
+        try {
+          summary = facts(raw, currency, now, this.areas);
+        } catch (error) {
+          if (!this.db.records || !(error instanceof FeedError)) throw error;
+          // A malformed list price should not prevent a valid detail fetch.
+          this.recordFailure(error.message);
+          summary = facts({ eType: raw.eType, address: raw.address, areaID: raw.areaID,
+            dealType: raw.lead?.dType ?? raw.dealType }, currency, now, this.areas);
         }
-      } catch (err) {
-        failed++;
-        console.error(`[KashanoEngine] ${tag} ✖ Failed lead ${lead.kashanoId}: ${err.message}`);
-        await lead.save().catch(() => {});
+        const revision = digest([summary, raw.lead?.sortTime]);
+        unique.set(id, { summary, revision });
+      } catch (error) {
+        if (!(error instanceof FeedError)) throw error;
+        this.recordFailure(error.message);
+        rejected++;
+      }
+    }
+    if (rows.length && !unique.size) throw new FeedError("unusable-page");
+    const pageKey = digest([...unique.keys()]);
+    const end = rows.length < batchSize;
+    const following = end ? 0 : offset + Math.ceil(batchSize * 0.8);
+    const resume = head && this.offset > 0 && !end;
+    const next = resume ? this.offset : following;
+    if (!head && !end && this.pageKey === pageKey) throw new FeedError("repeated-page");
+    await this.db.connection.transaction(async session => {
+      const known = await this.db.jobs.find({ _id: { $in: [...unique.keys()] } }, { session }).toArray();
+      const indexed = new Map(known.map(row => [row._id, row]));
+      const ops = [];
+      const confirmed = [];
+      for (const [id, { summary, revision }] of unique) {
+        const old = indexed.get(id)?.feedKey === feedKey ? indexed.get(id) : null;
+        const changed = old?.revision !== revision;
+        const fields = { feedKey, revision, seenAt: now, facts: { ...old?.facts, ...summary } };
+        if (!old) Object.assign(fields, { saved: false, privateCapturedAt: null, fetchedAt: null, coverage: null });
+        if (old?.saved) confirmed.push("kashano_" + id);
+        // Repeated discovery must not reset a retry delay or starve old work.
+        if (!old || old.dormant || (changed && !old.pending)) {
+          Object.assign(fields, { due: now, attempts: 0, pending: true, failure: null, dormant: false });
+        }
+        ops.push({ updateOne: { filter: { _id: id }, update: { $set: fields }, upsert: true } });
+      }
+      if (ops.length) await this.db.jobs.bulkWrite(ops, { session });
+      await this.db.records?.saveSummaries(summaries, now, this.owner, session);
+      if (confirmed.length) {
+        await this.db.store.listingModel.updateMany({ token: { $in: confirmed }, "source.provider": "kashano" },
+          { $set: { lastSeenAt: now, "lifecycle.lastDiscoveredAt": now, "lifecycle.status": "active",
+            "lifecycle.lastConfirmedRunId": this.owner } }, { session });
+      }
+      await this.checkpoint({
+        offset: next, lastPageAt: now,
+        ...(head ? { lastPollAt: now, headFingerprint: pageKey } : {}),
+        ...(!resume ? { pageKey } : {}),
+        ...(end ? { lastSweepAt: now } : {}),
+      }, session);
+    });
+    this.offset = next;
+    if (!resume) this.pageKey = pageKey;
+    this.stats.pages++;
+    this.stats.discovered += unique.size;
+    this.stats.rejected += rejected;
+    return !end;
+  }
 
-        if (isAuthError(err)) {
-          console.error('[KashanoEngine] Authentication rejected. Stopping hydration.');
+  async hydrate(job) {
+    const { jobs, connection, store, records } = this.db;
+    const token = "kashano_" + job._id;
+    const stale = Date.now() - job.seenAt.getTime() >= staleMs;
+    try {
+      const detail = stale ? null : await this.api.fetchLeadDetail(job._id);
+      if (!stale && leadId(detail) !== job._id) throw new FeedError("id-mismatch");
+      if (!stale && !inFeed(detail, this.areas, job.facts)) throw new FeedError("outside-feed");
+      const now = new Date();
+      const outcome = await connection.transaction(async session => {
+        if (stale) {
+          // A rolling feed gives no reliable removal evidence.
+          await store.listingModel.updateOne({ token }, { $set: { "lifecycle.status": "not-seen" } }, { session });
+          await jobs.updateOne({ _id: job._id }, { $set: { pending: false, due: null, dormant: true } }, { session });
+          await this.checkpoint({}, session);
+          return { stale: true };
+        }
+        await records?.saveDetail(job._id, detail, now, this.owner, session);
+        const previous = await store.listingModel.findOne({ token }, { _id: 0 }).session(session).lean();
+        const existing = previous && JSON.parse(JSON.stringify(previous));
+        let listing;
+        let failure = null;
+        try {
+          listing = mapDetail(job, detail, existing, this.config, now, this.areas);
+        } catch (error) {
+          // A valid source record may not fit the public residential schema.
+          // Keep the original and retry mapping on revision or normal refresh.
+          if (!records || !(error instanceof FeedError)) throw error;
+          failure = error.message;
+        }
+        const result = listing && await store.upsertListing(listing, this.owner, { existing, session });
+        await jobs.updateOne({ _id: job._id }, { $set: {
+          coverage: detailCoverage(detail), ...(records && { privateCapturedAt: now }),
+          ...(listing && { saved: true }), pending: false, attempts: 0, failure, fetchedAt: now,
+          due: new Date(Math.min(+now + this.config.refreshMs, +job.seenAt + staleMs)),
+        } }, { session });
+        await this.checkpoint({ lastWriteAt: now }, session);
+        return { changed: result?.changed, failure };
+      });
+      if (outcome.stale) this.stats.stale++;
+      else if (outcome.failure) {
+        this.recordFailure(outcome.failure);
+        this.stats.privateOnly++;
+      } else if (outcome.changed) this.stats.changed++;
+      else this.stats.unchanged++;
+      if (!stale && records) this.stats.captured++;
+    } catch (error) {
+      // Account, quota, network and database failures are feed-wide. Never
+      // spend an individual listing's retry budget on them.
+      if (!(error instanceof FeedError) || error.waitMs ||
+          ["network-error", "upstream-unavailable"].includes(error.message)) throw error;
+      const attempts = job.attempts + 1;
+      const pending = error.message !== "outside-feed" && attempts < this.config.attempts;
+      await connection.transaction(async session => {
+        await jobs.updateOne({ _id: job._id }, { $set: {
+          attempts, pending, failure: error.message,
+          due: pending ? later(Math.min(3600000, 30000 * 2 ** attempts)) : null,
+        } }, { session });
+        await this.checkpoint({}, session);
+      });
+      this.recordFailure(error.message);
+      this.stats.failed++;
+    }
+  }
+
+  async collect(targetId) {
+    const { jobs } = this.db;
+    const { config } = this;
+    if (config.pendingOnly) {
+      const queued = await jobs.find({ feedKey, pending: true, dormant: { $ne: true },
+        due: { $lte: new Date() } }).sort({ due: 1, _id: 1 }).limit(config.details).toArray();
+      for (const job of queued) {
+        this.signal?.throwIfAborted();
+        await this.hydrate(job);
+      }
+      return null;
+    }
+    if (targetId) {
+      // Only refresh an active lead already discovered by this feed.
+      const job = await jobs.findOne({ feedKey, _id: targetId, dormant: { $ne: true },
+        seenAt: { $gt: new Date(Date.now() - staleMs) } });
+      if (!job) throw new FeedError("active-lead-not-found");
+      if (job.failure && job.attempts && (!job.due || job.due > new Date())) {
+        throw new FeedError("lead-retry-unavailable");
+      }
+      await this.hydrate(job);
+      return null;
+    }
+    let reason = null;
+    const pending = await jobs.countDocuments({ feedKey, pending: true }, { limit: config.backlog });
+    if (pending >= config.backlog) {
+      reason = "backpressure";
+    } else {
+      for (let i = 0; i < config.pages && pending + i * config.batchSize < config.backlog; i++) {
+        try {
+          if (!await this.discover(i ? this.offset : 0, i === 0)) break;
+        } catch (error) {
+          if (!(error instanceof FeedError) || error.waitMs || !i) throw error;
+          reason = error.message; // Keep the failed offset, drain known work.
           break;
         }
       }
-
-      const delay = getRandomDelay(config.crawler.minDelayMs, config.crawler.maxDelayMs);
-      await sleep(delay);
     }
+    // Reserve capacity for both the oldest refreshes and newly discovered
+    // work. A burst of many old refreshes must not starve first details.
+    const cutoff = new Date();
+    const page = (pending, limit) => jobs.find({ feedKey, pending, due: { $lte: cutoff } })
+      .sort({ due: 1, _id: 1 }).limit(limit).toArray();
+    const [newJobs, refreshes] = await Promise.all([page(true, config.details), page(false, config.details)]);
+    const due = [];
+    while (due.length < config.details && (newJobs.length || refreshes.length)) {
+      const refresh = config.details === 1
+        ? refreshes[0]?.due < newJobs[0]?.due
+        : due.length % 4 === 1;
+      const useRefresh = !newJobs.length || (refresh && refreshes.length > 0);
+      due.push(useRefresh ? refreshes.shift() : newJobs.shift());
+    }
+    for (const job of due) {
+      this.signal?.throwIfAborted();
+      await this.hydrate(job);
+    }
+    return reason;
+  }
 
-    console.log(`[KashanoEngine] Hydration complete. Success: ${ok} | Failed: ${failed}`);
+  async cycle(targetId = null) {
+    const { state, jobs, runs, connection } = this.db;
+    const config = this.config;
+    const startedAt = new Date();
+    const owner = randomUUID();
+    const acquired = await state.findOneAndUpdate({
+      _id: "feed", leaseUntil: { $lte: startedAt }, nextPoll: { $lte: startedAt },
+      currency: { $in: [null, config.currency] },
+    }, { $set: { owner, leaseUntil: later(leaseMs), status: "running", startedAt, currency: config.currency } },
+    { returnDocument: "after", includeResultMetadata: false });
+    if (!acquired) {
+      const feed = await state.findOne({ _id: "feed" });
+      if (feed?.currency && feed.currency !== config.currency) throw new Error("price-unit-conflict");
+      return { status: "waiting", feed };
+    }
+    this.owner = owner;
+    this.offset = acquired.offset;
+    this.pageKey = acquired.pageKey;
+    this.nextRequest = acquired.nextRequest;
+    this.stats = { errors: {}, pages: 0, discovered: 0, rejected: 0, changed: 0, unchanged: 0,
+      failed: 0, stale: 0, captured: 0, privateOnly: 0 };
+    let status = "complete";
+    let delay = config.pollMs;
+    let reason = null;
+    let diagnostic = null;
+    let activeDays = null;
+    try {
+      activeDays = await this.api.checkFilingStatus();
+      if (!this.areas || Date.now() >= this.refreshAreasAt) {
+        this.areas = await resolveAreas(this.api, this.logger, this.areas);
+        this.refreshAreasAt = Date.now() + 86400000;
+      }
+      if (acquired.feedKey !== feedKey) {
+        // Keep the shared lease and provider cooldown. Offsets and old jobs
+        // only apply to the exact query that originally produced them.
+        const reset = { feedKey, offset: 0, pageKey: null, headFingerprint: null, lastSweepAt: null,
+          lastPollAt: null, lastPageAt: null, privateCursor: null, privateBackfillDone: false };
+        await this.checkpoint(reset);
+        Object.assign(acquired, reset);
+        this.offset = 0;
+        this.pageKey = null;
+      }
+      await this.scheduleBackfill(acquired);
+      if (activeDays != null && activeDays <= 3) this.logger?.warn("kashano.expiry", "Filing subscription expiring", { activeDays });
+      reason = await this.collect(targetId);
+      if (reason || this.stats.failed || this.stats.rejected) status = "partial";
+    } catch (error) {
+      if (this.signal?.aborted) {
+        status = "stopped";
+        delay = 0;
+      } else if (error instanceof FeedError) {
+        status = error.waitMs ? "blocked" : "failed";
+        diagnostic = diagnostics(error);
+        reason = error.message;
+        delay = error.waitMs || Math.min(900000, config.pollMs * 2 ** Math.min(6, acquired.failures ?? 0));
+      } else {
+        throw error; // No progress beyond the last fenced commit. Lease expires.
+      }
+    }
+    const endedAt = new Date();
+    const pending = await jobs.countDocuments({ feedKey, pending: true }, { limit: config.backlog + config.batchSize });
+    const result = { status, reason, diagnostic, activeDays, startedAt, endedAt, nextPoll: later(delay), pending, ...this.stats };
+    await connection.transaction(async session => {
+      await runs.insertOne({ _id: owner, ...result }, { session });
+      await this.checkpoint({ ...result, owner: null, leaseUntil: new Date(0),
+        failures: status === "failed" ? (acquired.failures ?? 0) + 1 : 0,
+      }, session);
+    });
+    return { runId: owner, ...result };
   }
 }
-
-module.exports = new KashanoEngine();

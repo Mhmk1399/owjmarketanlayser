@@ -1,6 +1,6 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import AuthGate, { useAnalyticsSession } from "./AuthGate.jsx";
+import AuthGate, { KASHANO_ROUTE, LISTING_ROUTE, useAnalyticsSession } from "./AuthGate.jsx";
 import "./typography.css";
 import "./styles.css";
 import "./mobileLayout.css";
@@ -8,34 +8,30 @@ import { useMarketViewport } from "./useMarketViewport.js";
 
 const AnalyticsDashboard = lazy(() => import("./AnalyticsDashboard.jsx"));
 const ScoringAnalyticsPage = lazy(() => import("./ScoringAnalyticsPage.jsx"));
-const LocationExplorer = lazy(() => import("./LocationExplorer.jsx"));
 const ScoringWorkshopPage = lazy(() => import("./ScoringWorkshopPage.jsx"));
 const DivarPoolAdmin = lazy(() => import("./DivarPoolAdmin.jsx"));
 const ListingsPage = lazy(() => import("./ListingsPage.jsx"));
+const KashanoPage = lazy(() => import("./KashanoPage.jsx"));
 const SavedListingDetailPage = lazy(() => import("./SavedListingDetailPage.jsx"));
 const DataQualityPage = lazy(() => import("./DataQualityPage.jsx"));
-const BuyerMatchingPage = lazy(() => import("./BuyerMatchingPage.jsx"));
 
 function AppRouter() {
   useMarketViewport();
-  const { catalogOnly, session } = useAnalyticsSession();
+  const { catalogOnly, isSuperadmin } = useAnalyticsSession();
   const path = window.location.pathname.replace(/\/$/, "") || "/";
-  if (catalogOnly && path !== "/catalog" && !/^\/listing\/[A-Za-z0-9_-]+$/.test(path)) {
-    return <ListingsPage />;
+  const listing = path.match(LISTING_ROUTE);
+  if (listing) return <SavedListingDetailPage key={listing[1]} token={listing[1]} />;
+  if (isSuperadmin) {
+    const kashano = path.match(KASHANO_ROUTE);
+    if (kashano) return <KashanoPage leadId={kashano[1] ?? null} />;
+    if (path === "/data-quality") return <DataQualityPage />;
+    if (path === "/catalog" && new URLSearchParams(window.location.search).get("tab") === "numbers") {
+      return <DivarPoolAdmin />;
+    }
   }
+  if (catalogOnly || path === "/catalog") return <ListingsPage />;
   if (path === "/score-analytics") return <ScoringAnalyticsPage />;
   if (path === "/score-workshop") return <ScoringWorkshopPage />;
-  if (path === "/catalog" && new URLSearchParams(window.location.search).get("tab") === "numbers"
-    && !catalogOnly && session?.scopes?.includes("analytics:admin")) {
-    return <DivarPoolAdmin />;
-  }
-  if (path === "/catalog") return <ListingsPage />;
-  if (path === "/data-quality") return <DataQualityPage />;
-  if (path === "/buyer-matching") return <BuyerMatchingPage />;
-  const location = path.match(/^\/explore(?:\/([a-z0-9-]+))?$/i);
-  if (location) return <LocationExplorer slug={location[1] || "iran"} />;
-  const listing = path.match(/^\/listing\/([A-Za-z0-9_-]+)$/);
-  if (listing) return <SavedListingDetailPage token={listing[1]} />;
   return <AnalyticsDashboard />;
 }
 

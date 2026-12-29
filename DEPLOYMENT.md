@@ -1,8 +1,9 @@
 # Offline Ubuntu deployment
 
-The production topology uses one immutable image and three independently
-restartable processes: API, crawler, and scorer. Only the API joins the
-existing `web_app-network`; no Analytics port is published on the host.
+The API, Divar crawler, scorer and Kashano worker share an immutable image
+and restart independently. The `kashano` Compose profile enables the Kashano
+worker. Only the API joins the existing `web_app-network`. No Analytics port
+is published on the host.
 
 ## Build and transfer
 
@@ -30,8 +31,10 @@ Create these files directly on the server with mode `0600`:
   `deploy/env.deploy.example`.
 - `/opt/apps/analytics/.env.production.shared`: rotated Atlas URI and bounded
   crawler settings, based on `deploy/env.production.shared.example`.
-- `/opt/apps/analytics/.env.production.api`: rotated API-only OpenAI/Neshan
-  credentials, based on `deploy/env.production.api.example`.
+- `/opt/apps/analytics/.env.production.api` holds API credentials and the
+  Kashano archive settings from `deploy/env.production.api.example`.
+- `/opt/apps/analytics/.env.production.kashano` holds Kashano worker settings
+  from `deploy/env.production.kashano.example` when the profile is enabled.
 
 Generate the control token on the server:
 
@@ -85,3 +88,45 @@ docker compose -f compose.production.yaml logs --since 30m | grep 'resource.samp
 Do not add the Nginx route until the API health check passes. Add the API to a
 dedicated authenticated subdomain where possible; do not route crawler or
 scorer health/control ports through Nginx.
+
+## Kashano
+
+Deploy the matching Owj Web revision first. It provides the internal
+`POST /api/internal/v1/analytics/customer-matches` route and checks source
+visibility in Web views. Keep this route on the internal service network.
+The authenticated Analytics catalog reads `listings`, `kashano_listings` and
+`kashano_jobs` in the same database. Valid saved feed records become visible
+when this API is deployed, even with the worker stopped. Test both a Web
+superadmin and a consultant before enabling production traffic.
+
+Point `MONGODB_URI` and `MONGODB_DB_NAME` in the worker environment at the
+same Analytics replica set and database used by the API. Set
+`KASHANO_ENABLED=true` on the worker. Only the worker needs the provider's
+`KASHANO_AUTH_TOKEN` and `KASHANO_DEV_ID`.
+
+Inject the same `KASHANO_PRIVATE_KEY` into the API and worker, keeping it
+out of the shared environment. Preserve the existing key when upgrading.
+For a new archive, generate a dedicated key with `openssl rand -hex 32`.
+Leave `KASHANO_PRIVATE_DB` blank on both processes to store encrypted records
+in the primary Analytics database. For a separate private database, use its
+exact name on both processes and grant access on the same replica set. The
+API reads records and inserts access logs. The worker writes records and
+manages indexes. Omit `KASHANO_PRIVATE_RETENTION_DAYS` or set it to `0` for
+permanent storage of the latest responses. Set a positive number of days on
+the worker to enable expiry.
+
+After loading the updated image and configuring Web identity, start or
+refresh the API and Kashano worker.
+
+```bash
+docker compose -f compose.production.yaml --profile kashano up -d --no-deps analytics-api analytics-kashano
+docker compose -f compose.production.yaml --profile kashano exec analytics-kashano npm run kashano:status
+```
+
+Sign in as a Web superadmin with `analytics:admin`. Open **آگهی‌های کاشانو**
+at `/kashano`, then open a completed listing at `/kashano/:id`. Verify that
+the detail page shows the contact values returned by the provider. Keep all
+Kashano reads behind the existing Analytics API and Web session. To pause
+collection while leaving the dashboard available, run
+`docker compose -f compose.production.yaml --profile kashano stop analytics-kashano`.
+See [Kashano operations](kashano/README.md) for collection limits and troubleshooting.

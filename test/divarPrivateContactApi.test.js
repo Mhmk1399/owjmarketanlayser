@@ -15,7 +15,7 @@ const listingToken = "public-listing";
 const privateAccessToken = "opaque-private-access-token";
 const phone = "09120000000";
 
-async function setup(t, { enabled = true, contactResponse } = {}) {
+async function setup(t, { enabled = true, contactResponse, scopes = ["analytics:read", "analytics:admin"] } = {}) {
   const key = randomBytes(32);
   const calls = [];
   const logs = [];
@@ -26,7 +26,7 @@ async function setup(t, { enabled = true, contactResponse } = {}) {
     client: {
       async status() {
         return {
-          scopes: ["analytics:catalog"],
+          scopes,
           accountStatus: "active",
           authorizationCheckedAt: new Date(),
           authorizationCacheMaxAgeSeconds: 30,
@@ -216,3 +216,11 @@ for (const [reason, upstreamStatus, contactResponse] of [
     }
   });
 }
+
+
+test("personal sessions cannot check a poster against a specific provider", async t => {
+  const { request, calls } = await setup(t, { scopes: ["analytics:catalog"] });
+  const result = await request(DIVAR_PRIVATE_LOOKUP_PATH, { method: "POST", body: { listingToken } });
+  assert.equal(result.status, 403);
+  assert.deepEqual(calls, []);
+});

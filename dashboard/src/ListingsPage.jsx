@@ -2,6 +2,7 @@ import { useAnalyticsSession } from "./AuthGate.jsx";
 import { MarketPushControl } from "./MarketPush.jsx";
 import { useListingAssignments } from "./ListingAssignment.jsx";
 import ListingCard from "./CatalogListingCard.jsx";
+import CatalogDistrictMap from "./CatalogDistrictMap.jsx";
 import DynamicSelect from "./DynamicSelect.jsx";
 import { categoryLabel, lifecycleLabels } from "./listingLabels.js";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -821,6 +822,13 @@ export default function ListingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState(initial.get("q") || "");
+  const [mapOpen, setMapOpen] = useState(initial.get("map") === "1");
+  const [region, setRegion] = useState(() => {
+    const number = Number(initial.get("region"));
+    return Number.isInteger(number) && number >= 1 && number <= 22 ? number : null;
+  });
+  const [distribution, setDistribution] = useState(null);
+  const [mapRetry, setMapRetry] = useState(0);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const filterToggleRef = useRef(null);
   const [districts, setDistricts] = useState([...new Set(initial.getAll("district").filter((value) => value && value !== "all"))]);
@@ -876,11 +884,21 @@ export default function ListingsPage() {
   const [maxRisk, setMaxRisk] = useState(initial.get("maxRisk") || "");
   const [scoreBand, setScoreBand] = useState(initial.get("scoreBand") || "all");
   const [amenities, setAmenities] = useState(initial.getAll("amenity"));
-  const filterKey = JSON.stringify([
-    query, districts, category, readiness, lifecycle, advertiserType, scenario,
-    minPrice, maxPrice, minPricePerMeter, maxPricePerMeter, minArea, maxArea,
-    minRooms, minYear, minScore, maxScore, minConfidence, maxRisk, scoreBand, amenities,
-  ]);
+  // The regional distribution uses every catalog filter except pagination
+  // and the selected municipal region. A district is a neighborhood name.
+  const filters = new URLSearchParams();
+  for (const [key, value] of Object.entries({
+    q: query.trim(), category, readiness, status: lifecycle, advertiserType,
+    scenario, minPrice, maxPrice, minPricePerMeter, maxPricePerMeter,
+    minArea, maxArea, minRooms, minYear, minScore, maxScore, minConfidence, maxRisk, scoreBand,
+  })) {
+    if (value && value !== "all") filters.set(key, value);
+  }
+  districts.forEach((value) => filters.append("district", value));
+  amenities.forEach((value) => filters.append("amenity", value));
+  const mapFilters = filters.toString();
+  if (region) filters.set("region", String(region));
+  const filterKey = filters.toString();
   const [pagination, setPagination] = useState({ page: 0, filterKey });
   const page = pagination.filterKey === filterKey ? pagination.page : 0;
   useEffect(() => {
@@ -888,37 +906,10 @@ export default function ListingsPage() {
     setError(null);
     let hasCurrentResults = false;
     return refreshWhileVisible(async (signal) => {
-      const params = new URLSearchParams({
-        limit: String(LISTINGS_PAGE_SIZE),
-        offset: String(page * LISTINGS_PAGE_SIZE),
-      });
-      const add = (key, value) => {
-        if (value && value !== "all") params.set(key, value);
-      };
-      add("q", query.trim());
-      districts.forEach((value) => params.append("district", value));
-      add("category", category);
-      add("readiness", readiness);
-      add("status", lifecycle);
-      add("advertiserType", advertiserType);
-      add("minPrice", minPrice);
-      add("maxPrice", maxPrice);
-      add("minPricePerMeter", minPricePerMeter);
-      add("maxPricePerMeter", maxPricePerMeter);
-      add("minArea", minArea);
-      add("maxArea", maxArea);
-      add("minRooms", minRooms);
-      add("minYear", minYear);
-      add("minScore", minScore);
-      add("maxScore", maxScore);
-      add("minConfidence", minConfidence);
-      add("maxRisk", maxRisk);
-      add("scoreBand", scoreBand);
-      amenities.forEach((value) => params.append("amenity", value));
-      const endpoint =
-        scenario === "all"
-          ? `/listings?${params}`
-          : `/scoring-scenarios/${encodeURIComponent(scenario)}/scores?${params}`;
+      const params = new URLSearchParams(filterKey);
+      params.set("limit", String(LISTINGS_PAGE_SIZE));
+      params.set("offset", String(page * LISTINGS_PAGE_SIZE));
+      const endpoint = `/api/catalog?${params}`;
       await fetch(endpoint, {
         signal,
         cache: "no-store",
@@ -959,35 +950,28 @@ export default function ListingsPage() {
           if (!signal.aborted) setLoading(false);
         });
     }, 60_000, 250);
-  }, [
-    query,
-    districts,
-    category,
-    readiness,
-    lifecycle,
-    advertiserType,
-    scenario,
-    minPrice,
-    maxPrice,
-    minPricePerMeter,
-    maxPricePerMeter,
-    minArea,
-    maxArea,
-    minRooms,
-    minYear,
-    minScore,
-    maxScore,
-    minConfidence,
-    maxRisk,
-    scoreBand,
-    amenities,
-    page,
-    filterKey,
-  ]);
+  }, [page, filterKey, scenario]);
+  useEffect(() => {
+    if (!mapOpen) return;
+    setDistribution(null);
+    return refreshWhileVisible(async (signal) => {
+      try {
+        const response = await fetch(`/api/catalog/districts?${mapFilters}`, {
+          signal, cache: "no-store", headers: { accept: "application/json" },
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!Array.isArray(data.regions)) throw new Error();
+        if (!signal.aborted) setDistribution({ key: mapFilters, ...data });
+      } catch {
+        if (!signal.aborted) setDistribution({ key: mapFilters, failed: true });
+      }
+    }, 60_000, 250);
+  }, [mapOpen, mapFilters, mapRetry]);
   useEffect(() => {
     return refreshWhileVisible(async (signal) => {
       try {
-        const response = await fetch("/listing-facets", { signal, cache: "no-store" });
+        const response = await fetch("/api/catalog/facets", { signal, cache: "no-store" });
         if (response.ok) {
           const data = await response.json();
           if (!signal.aborted) setFacets(data);
@@ -1020,62 +1004,15 @@ export default function ListingsPage() {
     document.getElementById("catalog-results")?.scrollIntoView({ block: "start" });
   };
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (query) params.set("q", query);
-    districts.forEach((value) => params.append("district", value));
-    if (category !== "all") params.set("category", category);
-    if (readiness !== "all") params.set("readiness", readiness);
-    if (advertiserType !== "all") params.set("advertiserType", advertiserType);
-    if (scenario !== "all") params.set("scenario", scenario);
-    if (lifecycle !== "active") params.set("status", lifecycle);
-    [
-      ["minPrice", minPrice],
-      ["maxPrice", maxPrice],
-      ["minPricePerMeter", minPricePerMeter],
-      ["maxPricePerMeter", maxPricePerMeter],
-      ["minArea", minArea],
-      ["maxArea", maxArea],
-      ["minRooms", minRooms],
-      ["minYear", minYear],
-      ["minScore", minScore],
-      ["maxScore", maxScore],
-      ["minConfidence", minConfidence],
-      ["maxRisk", maxRisk],
-    ].forEach(([key, value]) => {
-      if (value) params.set(key, value);
-    });
-    amenities.forEach((value) => params.append("amenity", value));
-    if (scoreBand !== "all") params.set("scoreBand", scoreBand);
-    window.history.replaceState(
-      null,
-      "",
-      `/catalog${params.size ? `?${params}` : ""}`,
-    );
-  }, [
-    query,
-    districts,
-    category,
-    readiness,
-    lifecycle,
-    advertiserType,
-    scenario,
-    minPrice,
-    maxPrice,
-    minPricePerMeter,
-    maxPricePerMeter,
-    minArea,
-    maxArea,
-    minRooms,
-    minYear,
-    minScore,
-    maxScore,
-    minConfidence,
-    maxRisk,
-    scoreBand,
-    amenities,
-  ]);
+    const params = new URLSearchParams(filterKey);
+    if (lifecycle === "active") params.delete("status");
+    else if (lifecycle === "all") params.set("status", "all");
+    if (mapOpen) params.set("map", "1");
+    window.history.replaceState(null, "", `/catalog${params.size ? `?${params}` : ""}`);
+  }, [filterKey, lifecycle, mapOpen]);
   const reset = () => {
     setQuery("");
+    setRegion(null);
     setDistricts([]);
     setCategory("all");
     setReadiness("all");
@@ -1106,6 +1043,7 @@ export default function ListingsPage() {
   const applyVoiceFilters = (filters) => {
     const text = (value) => Number.isFinite(value) ? String(value) : "";
     setQuery(filters.query || "");
+    setRegion(null);
     setDistricts(Array.isArray(filters.districts) ? filters.districts : []);
     setCategory(filters.category || "all");
     setReadiness(filters.readiness || "all");
@@ -1146,7 +1084,7 @@ export default function ListingsPage() {
       !!maxRisk,
       scoreBand !== "all",
     ].filter(Boolean).length + amenities.length;
-  const optionCount = advancedFilterCount + districts.length
+  const optionCount = advancedFilterCount + districts.length + Number(!!region)
     + Number(category !== "all") + Number(lifecycle !== "active") + Number(scenario !== "all");
   return (
     <div className="listings-page" dir="rtl">
@@ -1155,20 +1093,35 @@ export default function ListingsPage() {
       <main className="listings-main" id="main-content" tabIndex={-1}>
         <header className="listings-hero">
           <div>
-            <span className="location-kicker">
-              <Icon name="database" size={17} /> فهرست داده‌های عمومی
-            </span>
-            <h1>آگهی‌های جمع‌آوری‌شده</h1>
-            <p>
-              جزئیات عمومی ملک‌ها، دسته‌بندی‌شده بر اساس مکان، نوع آگهی، وضعیت
-              انتشار و آمادگی تحلیل.
-            </p>
+            <span className="location-kicker"><Icon name="database" size={17} /> فهرست املاک</span>
+            <h1>آگهی‌های تهران</h1>
           </div>
           <div className="listing-total">
-            <strong>{formatNumber(total)}</strong>
+            <strong>{loading || (error && !error.showPrevious) ? "—" : formatNumber(total)}</strong>
             <span>آگهی منطبق</span>
           </div>
+          <div className="catalog-map-controls">
+            <button type="button" className="catalog-map-toggle" aria-expanded={mapOpen}
+              aria-controls="catalog-district-map" onClick={() => setMapOpen((open) => !open)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+                <path d="M3 5.5 9 3l6 2.5L21 3v15.5L15 21l-6-2.5L3 21zM9 3v15.5M15 5.5V21" />
+              </svg>
+              {mapOpen ? "بستن نقشه" : "نمایش روی نقشه"}
+            </button>
+            {region && <button className="catalog-region-chip" type="button"
+              aria-label={`حذف فیلتر منطقه ${formatNumber(region)}`} onClick={() => setRegion(null)}>
+              منطقه {formatNumber(region)} <Icon name="close" size={16} />
+            </button>}
+          </div>
         </header>
+        <div id="catalog-district-map" hidden={!mapOpen}>
+          {mapOpen && <CatalogDistrictMap
+            distribution={distribution?.key === mapFilters ? distribution : null}
+            region={region} onChange={setRegion}
+            onRetry={() => setMapRetry((attempt) => attempt + 1)}
+          />}
+        </div>
         <MarketPushControl push={push} />
         <section className="listing-filters" aria-label="فیلتر آگهی‌ها">
           <div className="listing-filters__toolbar">
@@ -1427,7 +1380,7 @@ export default function ListingsPage() {
           }}>دیدن نتایج</button>
           </div>
         </section>
-        <div id="catalog-results" className="listing-results" role="status" aria-live="polite">
+        <div id="catalog-results" tabIndex={-1} className="listing-results" role="status" aria-live="polite">
           {loading ? "در حال دریافت نتایج" : error && !error.showPrevious ? "دریافت نتایج ناموفق بود" : total > 0
             ? `نمایش ${formatNumber(page * LISTINGS_PAGE_SIZE + 1)} تا ${formatNumber(page * LISTINGS_PAGE_SIZE + filtered.length)} از ${formatNumber(total)} آگهی منطبق`
             : "آگهی منطبقی پیدا نشد"}

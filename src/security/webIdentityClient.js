@@ -1,3 +1,5 @@
+import { BUYER_MATCH_AMENITIES } from "../search/buyerMatcher.js";
+
 const ALLOWED_SCOPES = new Set(["analytics:catalog", "analytics:read", "analytics:operate", "analytics:admin"]);
 
 function contractError(code, message, status = 502) {
@@ -95,6 +97,34 @@ export class WebIdentityClient {
     return assertIdentityResponse(await this.request(this.statusUrl, {
       version: 1, subject, authorizationEstablishedAt,
     }, requestId));
+  }
+
+  async customerMatches({ subject, authorizationEstablishedAt, listing, requestId }) {
+    // Owj owns the customer records and performs the comparison. Send only
+    // property facts from the database, never a caller-selected account.
+    const pick = (obj, keys) => Object.fromEntries(keys.flatMap(key =>
+      obj?.[key] == null ? [] : [[key, obj[key]]]));
+    const result = await this.request(new URL("customer-matches", this.exchangeUrl).href, {
+      version: 1, subject, authorizationEstablishedAt,
+      listing: {
+        ...pick(listing, ["subcategory", "neighborhood", "district"]),
+        pricing: pick(listing.pricing, ["currency", "price", "deposit", "rent"]),
+        property: pick(listing.property, ["area", "rooms", "constructionYear", "yearBuilt"]),
+        amenities: pick(listing.amenities, BUYER_MATCH_AMENITIES),
+      },
+    }, requestId, { timeoutMs: Math.max(this.timeoutMs, 6000), allowedStatuses: [401, 403, 429, 503] });
+    const invalid = () => contractError("invalid-customer-matches", "Invalid customer matches");
+    const validPercent = value => Number.isInteger(value) && value >= 0 && value <= 100;
+    if (result?.version !== 1 || !Array.isArray(result.matches) || result.matches.length > 20 ||
+        typeof result.truncated !== "boolean") throw invalid();
+    const matches = result.matches.map(row => {
+      if (!/^[a-f0-9]{24}$/i.test(row?.id) || typeof row.name !== "string" || row.name.length > 256 ||
+          !validPercent(row.score) || !validPercent(row.evidencePercent) || !Array.isArray(row.reasons) ||
+          row.reasons.some(reason => typeof reason !== "string" || reason.length > 120)) throw invalid();
+      const { id, name, score, evidencePercent, reasons } = row;
+      return { id, name, score, evidencePercent, reasons };
+    });
+    return { version: 1, matches, truncated: result.truncated };
   }
 
   async pushDevice({ subject, authorizationEstablishedAt, action, endpoint, keys, requestId }) {

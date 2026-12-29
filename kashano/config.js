@@ -1,49 +1,37 @@
-// backend/kashano/config.js
-const path = require('node:path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+import { privateSettings } from "../src/kashano/privateRecords.js";
+import { validateAnalyticsDatabaseTarget } from "../src/storage/analyticsDatabasePlan.js";
 
-module.exports = {
-  mongoUri: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/divar_crawler',
-  
-  auth: {
-    token: process.env.KASHANO_AUTH_TOKEN || '', // Bearer JWT token
-    devId: process.env.KASHANO_DEV_ID || '',       // Mobile Device UUID
-  },
-
-  api: {
-    baseUrl: 'https://www.kashano.ir/api',
-    endpoints: {
-      leads: '/leads',
-      leadDetail: (id) => `/leads/${id}`,
-      filingStatus: '/users/me/services/filing/last',
-    },
-  },
-
-  // Mandatory mobile/small-screen emulation headers
-  headers: {
-    'accept': 'application/json, text/plain, */*',
-    'accept-language': 'en-US,en;q=0.9,fa;q=0.8',
-    'priority': 'u=1, i',
-    'referer': 'https://www.kashano.ir/leads/?kashano=1',
-    'sec-ch-ua': '"Chromium";v="159", "Not/A)Brand";v="8"',
-    'sec-ch-ua-mobile': '?1',
-    'sec-ch-ua-platform': '"iOS"',
-    'sec-fetch-dest': 'empty',
-    'sec-fetch-mode': 'cors',
-    'sec-fetch-site': 'same-origin',
-    'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
-  },
-
-    crawler: {
-    defaultBatchSize: 50,
-    maxPagesPerRun: 10,
-    minDelayMs: 1200,
-    maxDelayMs: 2800,
-
-    requestTimeoutMs: 30000,          // 30s per request (was 15s)
-    maxRetries: 4,                    // Retries per request on timeout / 5xx / 429
-    retryBaseDelayMs: 2000,           // Backoff: 2s, 4s, 8s, 16s (+ jitter)
-    maxConsecutivePageFailures: 3,    // Stop list ingestion after N failed pages in a row
-    maxDetailAttempts: 3,             // Give up hydrating a lead after N failed attempts
+export function settings(env, mode) {
+  const number = (key, fallback, min, max) => {
+    const n = Number(env[key] ?? fallback);
+    if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error(`Invalid ${key} (expected ${min}..${max})`);
+    return n;
+  };
+  const writes = mode === "start" || mode === "once";
+  const token = env.KASHANO_AUTH_TOKEN?.trim().replace(/^Bearer\s+/i, "");
+  const device = env.KASHANO_DEV_ID?.trim();
+  if ((writes || mode === "preview") && (![token, device].every(s => s && /^[!-~]{1,8192}$/.test(s)))) {
+    throw new Error("Provide KASHANO_AUTH_TOKEN and KASHANO_DEV_ID");
   }
-};
+  const currency = env.KASHANO_PRICE_UNIT?.trim().toUpperCase() || "TOMAN";
+  if (!["TOMAN", "RIAL"].includes(currency)) throw new Error("KASHANO_PRICE_UNIT must be TOMAN or RIAL");
+  if (writes && env.KASHANO_ENABLED !== "true") throw new Error("Set KASHANO_ENABLED=true to permit live ingestion");
+  if (mode !== "preview" && !env.MONGODB_URI) throw new Error("MONGODB_URI must point to a MongoDB replica set");
+  const database = mode === "preview" ? null : validateAnalyticsDatabaseTarget(env.MONGODB_DB_NAME);
+  const privateStore = database && (writes || env.KASHANO_PRIVATE_DB || env.KASHANO_PRIVATE_KEY || mode === "detail" || mode === "coverage")
+    ? privateSettings(database, env) : null;
+  return {
+    token, device, currency, privateStore, database,
+    mongoUri: env.MONGODB_URI,
+    batchSize: number("KASHANO_BATCH_SIZE", 50, 2, 100),
+    pages: number("KASHANO_PAGES_PER_CYCLE", 3, 2, 20),
+    details: number("KASHANO_DETAILS_PER_CYCLE", 40, 1, 200),
+    backlog: number("KASHANO_MAX_PENDING", 2000, 100, 50000),
+    pollMs: number("KASHANO_POLL_SECONDS", 60, 10, 3600) * 1000,
+    refreshMs: number("KASHANO_REFRESH_HOURS", 24, 1, 720) * 3600000,
+    requestsPerMinute: number("KASHANO_REQUESTS_PER_MINUTE", 20, 2, 60),
+    timeoutMs: number("KASHANO_TIMEOUT_SECONDS", 20, 3, 45) * 1000,
+    attempts: number("KASHANO_DETAIL_ATTEMPTS", 5, 1, 12),
+    healthPort: number("KASHANO_HEALTH_PORT", 4570, 1024, 65535),
+  };
+}

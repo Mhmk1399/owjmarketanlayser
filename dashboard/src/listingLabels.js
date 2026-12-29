@@ -52,8 +52,8 @@ export function listingPriceRows({ pricing, subcategory }) {
 export function listingText(value) {
   if (typeof value !== "string") return "";
   return value
-    .replace(/\b(?:https?:\/\/)?(?:[\w-]+\.)?divar\.ir\b(?:[/?#][^\s،؛<>)]*)?/gi, "")
-    .replace(/[|｜–—-]\s*(?:د[یي]وار|divar)\s*$/i, "")
+    .replace(/\b(?:https?:\/\/)?(?:[\w-]+\.)?(?:divar|kashano)\.ir\b(?:[/?#][^\s،؛<>)]*)?/gi, "")
+    .replace(/[|｜–—-]\s*(?:د[یي]وار|divar|کاشانو|kashano)\s*$/i, "")
     .trim();
 }
 

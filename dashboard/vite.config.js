@@ -13,6 +13,9 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     proxy: {
+      "/auth/v1/analytics": "http://127.0.0.1:4567",
+      "/api/admin/kashano": "http://127.0.0.1:4567",
+      "/api/catalog": "http://127.0.0.1:4567",
       "/dashboard": "http://127.0.0.1:4567",
       "/events": "http://127.0.0.1:4567",
       "/listings": "http://127.0.0.1:4567",

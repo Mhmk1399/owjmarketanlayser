@@ -7,3 +7,8 @@ npm-debug.log*
 dashboard/node_modules
 Dockerfile*
 compose*.yaml
+.env.production.kashano
+**/.env
+**/.env.*
+**/node_modules
+*.tar.gz*

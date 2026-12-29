@@ -1,3 +1,4 @@
+import { divarScope } from "../src/collector/listingSource.js";
 import "dotenv/config";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -25,7 +26,7 @@ await mongoose.connect(process.env.MONGODB_URI, {
 
 try {
   const startedAt = new Date().toISOString();
-  const listings = await Listing.find({}).lean();
+  const listings = await Listing.find(divarScope).lean();
   const changes = [];
   const reasonCounts = new Map();
   const documents = listings.map(({ _id, ...raw }) => {

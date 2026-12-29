@@ -14,6 +14,7 @@ export function mergeBackfilledPublicDetails(existing, extracted) {
   const merged = {
     ...existing,
     schemaVersion: extracted.schemaVersion,
+    source: extracted.source,
     description: extracted.description ?? existing.description ?? null,
     images,
     imageCount: images.length,

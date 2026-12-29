@@ -363,8 +363,8 @@ export class PublicCrawler {
   }
 
   async refetchListing(token) {
-    const existing = this.store.getListing(token);
-    if (!existing) return null;
+    const existing = this.store.loadListing ? await this.store.loadListing(token) : this.store.getListing(token);
+    if (!existing || (existing.source && existing.source.provider !== "divar")) return null;
     const requestContext = await playwrightRequest.newContext();
     const discovered = {
       token,
@@ -951,6 +951,7 @@ export class PublicCrawler {
   }
 
   async processListing(page, discovered, workerId, { recovery = false, apiOnly = false } = {}) {
+    if (discovered.token.startsWith("kashano_")) return { success: false, reason: "reserved-token" };
     this.state.lastListingToken = discovered.token;
     const startedAt = Date.now();
     this.logger.info("crawl.listing.start", "Processing public listing", {
@@ -964,6 +965,7 @@ export class PublicCrawler {
     try {
       const existing = this.store.loadListing
         ? await this.store.loadListing(discovered.token) : this.store.getListing(discovered.token);
+      if (existing?.source && existing.source.provider !== "divar") return { success: false, reason: "wrong-provider" };
       const existingEligibility = existing ? evaluateListingEligibility(existing) : null;
       if (existingEligibility && !existingEligibility.eligible) {
         await this.store.excludeListing?.(

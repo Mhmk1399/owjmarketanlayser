@@ -29,19 +29,13 @@ const cookie = (session) =>
   `did=${session.did}; cdid=${session.cdid}; city=tehran; multi-city=tehran%7C; theme=light`;
 
 async function post(path, body, requestHeaders, fetcher) {
-  let response;
-  try {
-    response = await fetcher(`${ORIGIN}${path}`, {
-      method: "POST",
-      headers: requestHeaders,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
-      redirect: "error",
-    });
-  } catch (netErr) {
-    console.error(`[Divar Contact] Network error calling ${path}:`, netErr.message);
-    throw new Error("DIVAR_REQUEST_FAILED");
-  }
+  const response = await fetcher(`${ORIGIN}${path}`, {
+    method: "POST",
+    headers: requestHeaders,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+    redirect: "error",
+  });
 
   // Read response chunks
   let data = null;
@@ -68,8 +62,6 @@ async function post(path, body, requestHeaders, fetcher) {
 
   // Handle specific Divar error structures
   if (!response.ok) {
-    console.warn(`[Divar Upstream Error] ${path} returned HTTP ${response.status}:`, JSON.stringify(data));
-
     if (String(data?.hip_action?.method || "").toUpperCase() === "CAPTCHA" || data?.code === "CAPTCHA_REQUIRED") {
       throw new Error("DIVAR_CAPTCHA_REQUIRED");
     }
@@ -86,10 +78,10 @@ async function post(path, body, requestHeaders, fetcher) {
       return { data: null, headers: response.headers, notFound: true };
     }
 
-    throw new Error("DIVAR_REQUEST_FAILED");
+    throw Object.assign(new Error("DIVAR_REQUEST_FAILED"), { upstreamStatus: response.status });
   }
 
-  return { data, headers: response.headers };
+  return { data, headers: response.headers, status: response.status };
 }
 
 function hiddenField(data, key) {
@@ -216,41 +208,17 @@ export async function fetchDivarContact(listingToken, accessToken, fetcher = fet
     cookie: `sAccessToken=${accessToken}; city=tehran`,
   });
 
-  // Try Primary Endpoint: contact_info_v2
-  let res;
-  try {
-    res = await post(
-      `/v8/postcontact/web/contact_info_v2/${listingToken}`,
-      {},
-      reqHeaders,
-      fetcher,
-    );
-  } catch (err) {
-    if (err.message === "DIVAR_CAPTCHA_REQUIRED" || err.message === "DIVAR_ACCESS_BLOCKED") {
-      throw err;
-    }
-    res = null;
+  // Only an absent endpoint warrants trying the legacy route. Errors
+  // are distinct from a successful lookup with no contact.
+  let response = await post(`/v8/postcontact/web/contact_info_v2/${listingToken}`, {}, reqHeaders, fetcher);
+  if (response.notFound) {
+    response = await post(`/v8/postcontact/web/contact_info/${listingToken}`, {}, reqHeaders, fetcher);
   }
-
-  // If Primary returned null or notFound, Try Fallback Endpoint: contact_info
-  if (!res?.data) {
-    try {
-      res = await post(
-        `/v8/postcontact/web/contact_info/${listingToken}`,
-        {},
-        reqHeaders,
-        fetcher,
-      );
-    } catch (err) {
-      if (err.message === "DIVAR_CAPTCHA_REQUIRED" || err.message === "DIVAR_ACCESS_BLOCKED") {
-        throw err;
-      }
-      res = null;
-    }
+  if (response.notFound) return null;
+  const data = response.data;
+  if (!data || typeof data !== "object") {
+    throw Object.assign(new Error("DIVAR_RESPONSE_INVALID"), { upstreamStatus: response.status });
   }
-
-  const data = res?.data;
-  if (!data) return null;
 
   if (String(data?.hip_action?.method || "").toUpperCase() === "CAPTCHA") {
     throw new Error("DIVAR_CAPTCHA_REQUIRED");

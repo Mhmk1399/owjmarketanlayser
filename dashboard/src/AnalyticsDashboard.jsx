@@ -6,6 +6,7 @@ import { ListingAssignment, useListingAssignments } from "./ListingAssignment.js
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SortableTh } from "./tableTools.jsx";
 import { AppHeader, AppNavigation } from "./shared.jsx";
+import { useAnalyticsSession } from "./AuthGate.jsx";
 
 /* ──────────────────────── Formatters (unchanged logic) ──────────────────────── */
 const number = new Intl.NumberFormat("fa-IR");
@@ -18,6 +19,9 @@ const dateTime = new Intl.DateTimeFormat("fa-IR", {
 
 function formatNumber(value) {
   return Number.isFinite(value) ? number.format(value) : "—";
+}
+function accuracyLabel(value) {
+  return value === "exact" ? "دقیق" : value === "approximate" ? "تقریبی" : "نامشخص";
 }
 function formatPercent(value) {
   return Number.isFinite(value) ? `${decimal.format(value)}٪` : "—";
@@ -1906,19 +1910,8 @@ function Recommendations({ data }) {
                           item.asking?.askingPrice ?? item.askingPrice,
                         )}
                       </span>
-                      <small
-                        style={{
-                          fontSize: 10,
-                          color: T.textMuted,
-                          fontFamily: "var(--font-family)",
-                          direction: "ltr",
-                          textAlign: "right",
-                        }}
-                      >
-                        {toPersianDigits(item.token)} ·{" "}
-                        {item.location?.accuracy ??
-                          item.coordinateAccuracy ??
-                          "نامشخص"}
+                      <small style={{ fontSize: 12, color: T.textMuted }}>
+                        دقت موقعیت {accuracyLabel(item.location?.accuracy ?? item.coordinateAccuracy)}
                       </small>
                     </a>
                     <ListingAssignment token={item.token} assignments={assignments} />
@@ -2368,6 +2361,7 @@ export default function AnalyticsDashboard({
   endpoint = "/dashboard",
   refreshMs = 30_000,
 }) {
+  const { isSuperadmin } = useAnalyticsSession();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -2898,10 +2892,10 @@ export default function AnalyticsDashboard({
         </div>
 
         {/* ─── Events ─── */}
-        <EventStream events={recentEvents} />
+        {isSuperadmin && <EventStream events={recentEvents || []} />}
 
         {/* ─── Raw JSON ─── */}
-        <details
+        {isSuperadmin && <details
           className="owj-raw-json"
           style={{
             background: T.surface,
@@ -2948,7 +2942,7 @@ export default function AnalyticsDashboard({
           >
             {JSON.stringify(data, null, 2)}
           </pre>
-        </details>
+        </details>}
       </main>
 
       {/* ═══ FOOTER ═══ */}
@@ -2969,7 +2963,7 @@ export default function AnalyticsDashboard({
       >
         <span>
           <strong style={{ color: T.textSec }}>اوج ملک</strong> · تحلیل بازار
-          مسکن · فقط داده‌های عمومی
+          مسکن
         </span>
         <span>
           امتیازها ابزارهای تصمیم‌گیری آزمایشی هستند، نه توصیه سرمایه‌گذاری.

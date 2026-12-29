@@ -1,3 +1,4 @@
+import { divarScope, identityFilter } from "../src/collector/listingSource.js";
 import "dotenv/config";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -118,7 +119,7 @@ await mongoose.connect(process.env.MONGODB_URI, {
 
 try {
   const state = await readState();
-  const documents = (await Listing.find({}).sort({ "lifecycle.detailFetchedAt": 1, token: 1 }).lean())
+  const documents = (await Listing.find(divarScope).sort({ "lifecycle.detailFetchedAt": 1, token: 1 }).lean())
     .map(({ _id, ...listing }) => JSON.parse(JSON.stringify(listing)));
   const candidates = documents.filter((listing) => refreshAll
     ? true
@@ -166,7 +167,7 @@ try {
       const raw = adaptPublicPostDocument(document, discoveredFrom(existing));
       const extracted = _publicListingHelpers.normalizePublicListing(raw, existing, discoveredFrom(existing));
       const merged = mergeBackfilledPublicDetails(existing, extracted);
-      await Listing.replaceOne({ token: merged.token }, merged, { runValidators: true });
+      await Listing.replaceOne(identityFilter(merged), merged, { runValidators: true });
       await writeAtomic(path.join(dataRoot, "listings", `${merged.token}.json`), merged);
       const descriptionRecovered = !existing.description && Boolean(merged.description);
       const classificationRecovered = existing.advertiserType === "unknown" && merged.advertiserType !== "unknown";
@@ -187,7 +188,7 @@ try {
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => worker()));
   await stateWrites;
 
-  const refreshed = (await Listing.find({}).sort({ token: 1 }).lean())
+  const refreshed = (await Listing.find(divarScope).sort({ token: 1 }).lean())
     .map(({ _id, ...listing }) => JSON.parse(JSON.stringify(listing)));
   await writeAtomic(path.join(dataRoot, "listings.json"), {
     schemaVersion: "1.0.0", updatedAt: new Date().toISOString(), listings: refreshed,

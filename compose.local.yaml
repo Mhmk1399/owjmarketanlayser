@@ -20,6 +20,11 @@ x-analytics-api: &analytics-api
 services:
   analytics-api:
     <<: *analytics-api
+    env_file:
+      - path: ${ANALYTICS_LOCAL_ENV_FILE:-deploy/env.analytics.local.example}
+        required: true
+      - path: kashano/.env.private
+        required: false
     command: ["npm", "run", "start:api"]
     expose: ["4567"]
     mem_limit: 1024m
@@ -61,6 +66,36 @@ services:
     mem_limit: 1400m
     cpus: 1.0
     pids_limit: 260
+
+  analytics-kashano:
+    build: .
+    profiles: ["kashano"]
+    init: true
+    restart: unless-stopped
+    command: ["node", "kashano/index.js"]
+    env_file:
+      - path: kashano/.env
+        required: false
+      - path: kashano/.env.private
+        required: false
+    environment:
+      NODE_ENV: production
+    networks: [owj_platform]
+    cpus: 0.5
+    mem_limit: 384m
+    pids_limit: 64
+    stop_grace_period: 60s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.KASHANO_HEALTH_PORT || 4570)+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
   analytics-scorer:
     <<: *analytics-api

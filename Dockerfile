@@ -10,6 +10,8 @@ COPY public ./public
 COPY schemas ./schemas
 COPY scripts ./scripts
 COPY src ./src
+COPY kashano ./kashano
+RUN node --check kashano/index.js && node -e "import('./kashano/engine.js')"
 
 RUN npm run build && npm prune --omit=dev
 

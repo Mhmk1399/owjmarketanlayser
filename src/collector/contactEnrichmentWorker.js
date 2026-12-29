@@ -1,3 +1,4 @@
+import { divarScope } from "../collector/listingSource.js";
 import { Listing } from "../models/listing.js";
 import { lookupContactWithPool } from "./divarPoolManager.js";
 
@@ -28,6 +29,7 @@ export class ContactEnrichmentWorker {
       try {
         // Find newest active listings without phone numbers
         const listing = await Listing.findOne({
+          ...divarScope,
           "lifecycle.status": "active",
           contactPhone: null,
           advertiserType: "personal",
@@ -43,7 +45,7 @@ export class ContactEnrichmentWorker {
         const result = await lookupContactWithPool(listing.token);
         if (result && result.phone) {
           await Listing.updateOne(
-            { token: listing.token },
+            { ...divarScope, token: listing.token },
             {
               $set: {
                 contactPhone: result.phone,
@@ -53,7 +55,6 @@ export class ContactEnrichmentWorker {
           );
           this.logger.info("contact.enriched", "Phone number saved for listing", {
             token: listing.token,
-            phone: result.phone,
           });
         }
 

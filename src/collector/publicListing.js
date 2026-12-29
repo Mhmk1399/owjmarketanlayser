@@ -1,3 +1,4 @@
+import { assertIdentity, divarSource } from "./listingSource.js";
 import { createHash } from "node:crypto";
 import {
   adaptPublicPostDocument,
@@ -325,6 +326,7 @@ export function validatePublicMarketListing(listing) {
   inspect(listing);
   if (!["1.0.0", "2.0.0"].includes(listing.schemaVersion)) throw new Error("Public listing schema version is unsupported");
   if (!/^[A-Za-z0-9_-]+$/.test(listing.token)) throw new Error("Public listing token is invalid");
+  if (listing.source) assertIdentity(listing);
   if (listing.pricing.currency !== "TOMAN") throw new Error("Public listing currency must be TOMAN");
   if (!Array.isArray(listing.images) || listing.imageCount !== listing.images.length) {
     throw new Error("Public listing image metadata is inconsistent");
@@ -340,6 +342,7 @@ export function toPublicMarketListing(
   existing = null,
   now = new Date().toISOString(),
   discovered = null,
+  source = divarSource(normalized.token),
 ) {
   const area = finite(normalized.property?.area);
   const price = finite(normalized.pricing?.price);
@@ -357,6 +360,7 @@ export function toPublicMarketListing(
 
   const listing = {
     schemaVersion: "2.0.0",
+    source,
     token: normalized.token,
     url: normalized.url,
     title: redactContactText(normalized.title),
@@ -475,6 +479,7 @@ export function toPublicMarketListing(
   };
   listing.resolvedLocation = resolveListingLocation(listing);
   listing.imageCount = listing.images.length;
+  assertIdentity(listing, existing);
   const classification = classifyListingQuality(listing);
   listing.quality.outcome = classification.outcome;
   listing.quality.outcomeReasons = classification.reasons;

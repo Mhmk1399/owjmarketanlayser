@@ -6,6 +6,10 @@
   "additionalProperties": false,
   "allOf": [
     {
+      "if": { "properties": { "url": { "type": "null" } } },
+      "then": { "required": ["source"], "properties": { "source": { "properties": { "provider": { "const": "kashano" } } } } }
+    },
+    {
       "if": { "properties": { "schemaVersion": { "const": "2.0.0" } }, "required": ["schemaVersion"] },
       "then": { "required": ["media"] }
     }
@@ -47,8 +51,15 @@
   ],
   "properties": {
     "schemaVersion": { "enum": ["1.0.0", "2.0.0"] },
-    "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
-    "url": { "type": "string", "format": "uri" },
+    "source": {
+      "type": "object", "additionalProperties": false, "required": ["provider", "externalId"],
+      "properties": {
+        "provider": { "enum": ["divar", "kashano"] },
+        "externalId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,200}$" }
+      }
+    },
+    "token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,200}$" },
+    "url": { "type": ["string", "null"], "format": "uri" },
     "title": { "type": "string", "minLength": 1 },
     "description": { "type": ["string", "null"], "maxLength": 10000 },
     "images": {
