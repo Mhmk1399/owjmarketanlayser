@@ -33,12 +33,7 @@ const ANALYST_OPERATIONS = [
   ["GET", /^\/(?:crawl|crawl-runs|crawl-coverage|collection-summary|areas|recommendations|analytics|events)$/],
   ["GET", /^\/area-crawl-jobs\/[A-Za-z0-9-]+$/],
   ["GET", /^\/(?:areas|locations)(?:\/[^/]+)?$/],
-  ["GET", /^\/$/],
-  ["GET", /^\/(?:score-analytics|score-workshop|catalog|buyer-matching)$/],
-  ["GET", /^\/explore(?:\/[a-z0-9-]+)?$/i],
-  ["GET", /^\/listing\/[A-Za-z0-9_-]+$/],
 ];
-
 
 const PUBLIC_OPERATIONS = [
   ["GET", /^\/health$/],
@@ -57,7 +52,7 @@ function matches(entries, method, pathname) {
   return entries.some(([candidateMethod, pattern]) => candidateMethod === method && pattern.test(pathname));
 }
 
-export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {}) {
+export function classifyAnalyticsRequest(method, pathname) {
   if (pathname === DIVAR_ACCOUNTS_PATH || isKashanoPath(pathname) ||
       pathname === "/data-quality-data" || pathname === "/data-quality") {
     return { audience: "web-admin", role: "administrator", requiredScope: "analytics:admin" };
@@ -108,9 +103,7 @@ function authenticateHuman(token, security = {}) {
 }
 
 export function authorizeAnalyticsRequest(request, pathname, security = {}) {
-  const classification = classifyAnalyticsRequest(request.method, pathname, {
-    accept: request.headers.accept,
-  });
+  const classification = classifyAnalyticsRequest(request.method, pathname);
   if (classification.audience === "public") return { ok: true, classification, principal: "public" };
   if (["web-staff", "web-admin"].includes(classification.audience)) return { ok: false, status: 401, error: "session-required", classification };
 
@@ -135,7 +128,7 @@ export function authorizeAnalyticsRequest(request, pathname, security = {}) {
 }
 
 export async function authorizeAnalyticsRequestWithIdentity(request, pathname, security = {}, identityAdapter = null, requestId = null) {
-  const classification = classifyAnalyticsRequest(request.method, pathname, { accept: request.headers.accept });
+  const classification = classifyAnalyticsRequest(request.method, pathname);
   if (["web-staff", "web-admin"].includes(classification.audience) && identityAdapter?.enabled) {
     const result = await identityAdapter.authenticate(request, { requiredScope: classification.requiredScope, requestId });
     return { ...result, classification };

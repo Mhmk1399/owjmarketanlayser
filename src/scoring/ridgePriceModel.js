@@ -278,5 +278,3 @@ export function trainCrossValidatedPriceModel(
     },
   };
 }
-
-export const ridgeHelpers = { featureVector, solveLinearSystem, tokenFold, robustTrain };

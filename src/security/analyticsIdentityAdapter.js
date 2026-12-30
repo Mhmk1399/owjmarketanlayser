@@ -5,7 +5,6 @@ import { WebIdentityClient } from "./webIdentityClient.js";
 const SESSION_COOKIE = "owj_analytics_session";
 const STATE_COOKIE = "owj_analytics_auth_state";
 const MAX_CODE_LENGTH = 512;
-const MAX_VERIFIER_LENGTH = 128;
 
 function cookieValue(header, name) {
   for (const part of String(header || "").split(";")) {
@@ -338,6 +337,3 @@ export function createAnalyticsIdentityAdapter(config) {
     },
   });
 }
-
-export const ANALYTICS_SESSION_COOKIE = SESSION_COOKIE;
-

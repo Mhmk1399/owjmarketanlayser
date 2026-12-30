@@ -29,7 +29,7 @@ const crawler = new RemoteCrawler({
   logger,
 });
 crawler.startPolling();
-const server = createAnalyticsServer({ config, store, analytics, crawler, logger, resourceMonitor: monitor });
+const server = createAnalyticsServer({ config, store, analytics, crawler, logger });
 
 let stopping = false;
 async function shutdown(signal) {

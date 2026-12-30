@@ -76,5 +76,3 @@ export function assertListingEligibility(listing) {
   }
   return result;
 }
-
-export const _listingEligibilityRules = BLOCKED_DESCRIPTION_RULES;

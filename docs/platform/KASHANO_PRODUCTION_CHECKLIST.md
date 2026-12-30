@@ -1,5 +1,7 @@
 # Kashano production integration checklist
 
+For the current rollout gates and migration order, use [production readiness](PRODUCTION_READINESS.md) and [Kashano release and recovery](KASHANO_RELEASE.md). The original review below documents the earlier standalone prototype.
+
 ## OwjAmlak dashboard checkpoint
 
 The six role-filtered poster tabs are in Web under **آگهی و فایل املاک**. See [the API guide](ANALYTICS_MARKET_API_V1.md) and Web's `docs/platform/POSTER_DASHBOARD.md` for local checks. The old Vite service is retired. The entries below retain the original rollout history.

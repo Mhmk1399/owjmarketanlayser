@@ -95,5 +95,3 @@ export class OnlineRidgeModel {
     return this.state;
   }
 }
-
-export const onlineModelConstants = { FEATURE_VERSION, FEATURE_COUNT };

@@ -12,12 +12,14 @@ services:
       - path: .env
         required: false
     environment:
+      NODE_ENV: development
+      ANALYTICS_API_ONLY: "true"
       ANALYTICS_HOST: 0.0.0.0
       ANALYTICS_PORT: 4567
       ANALYTICS_AUTO_CRAWL: "true"
       ANALYTICS_HEADLESS: "true"
     ports:
-      - "4567:4567"
+      - "127.0.0.1:4567:4567"
     volumes:
       - ./data:/app/data
       - ./logs:/app/logs

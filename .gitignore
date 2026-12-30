@@ -1,7 +1,6 @@
 .env
-.env.production.shared
-.env.production.api
-.env.deploy
+.env.*
+!.env.example
 node_modules/
 data/*
 logs/*
@@ -11,12 +10,7 @@ logs/*
 # Offline Docker deployment artifacts are transferred directly to servers,
 # never committed to GitHub.
 owj-market-analytics-*.tar.gz*
-owj-market-analytics-*.tar.gz.image
 
 # Server snapshots used for deployment validation.
 deploy/server-nginx.conf
 deploy/server-web-compose.yml
-.env.production.kashano
-kashano/.env.*
-
-.env.production.divar

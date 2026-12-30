@@ -88,5 +88,3 @@ export function calculateSavedScenario(scoredDocument, scenario, workshop) {
     rows: calculated.rows,
   };
 }
-
-export const scenarioConfigKeys = NUMERIC_KEYS;

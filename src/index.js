@@ -1,7 +1,6 @@
 import { config } from "./config.js";
-import { StructuredLogger } from "./logging/logger.js";
-import { JsonMarketStore } from "./storage/jsonStore.js";
-import { MongoMarketStore } from "./storage/mongoMarketStore.js";
+import { createLogger } from "./runtime/createLogger.js";
+import { createStore } from "./runtime/createStore.js";
 import { LiveMarketEngine } from "./analytics/marketEngine.js";
 import { PublicCrawler } from "./collector/publicCrawler.js";
 import { createAnalyticsServer } from "./api/server.js";
@@ -14,24 +13,8 @@ validateCredentialConfiguration({
   analyticsToWebServiceToken: config.identity.serviceToken,
 }, { crawlerControlToken: config.crawlerControl.token });
 
-const logger = new StructuredLogger({
-  file: config.paths.logFile,
-  level: config.logLevel,
-  maxBytes: config.retention.maxLogBytes,
-  archives: config.retention.logArchives,
-});
-await logger.init();
-
-const Store = config.mongoUri ? MongoMarketStore : JsonMarketStore;
-const store = new Store(config.paths, logger, {
-  snapshotEvery: config.jsonSnapshotEvery,
-  mongoUri: config.mongoUri,
-  mongoDbName: config.mongoDbName,
-  catalogExcludedListingTokens: config.catalogExcludedListingTokens,
-  mongoAutoIndex: config.mongoAutoIndex,
-  mongoRetry: config.mongoRetry,
-});
-await store.init();
+const logger = await createLogger();
+const store = await createStore(logger, { reconcileCrawlerState: true });
 
 const analytics = new LiveMarketEngine({
   store,

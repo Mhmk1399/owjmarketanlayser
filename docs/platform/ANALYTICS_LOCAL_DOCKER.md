@@ -1,29 +1,33 @@
-# Analytics Local Docker Integration
+# Analytics local Docker integration
 
-**Status:** configuration implemented and Compose-render verification pending; unified runtime BLOCKED on Web identity and shared Mongo provisioning.
+OwjAmlak serves the [market pool](http://owj.localhost:18088/admin#market-intelligence) and the [superadmin data quality dashboard](http://owj.localhost:18088/admin#market-quality). Web calls the private Analytics API. The old market host only redirects known bookmarks.
 
-`compose.local.yaml` provides independent API and dashboard services. Crawler and scorer exist only under the `workers` profile and both set `ANALYTICS_AUTO_CRAWL=false`. The file publishes no host ports and joins the Web-owned external network named by `OWJ_PLATFORM_NETWORK`.
+## Shared stack
 
-Copy `deploy/env.analytics.local.example` to `.env.analytics.local`, generate every placeholder independently, keep it ignored, and set `ANALYTICS_LOCAL_ENV_FILE=.env.analytics.local` when rendering/running Compose. The target is the existing MongoDB 8 replica-set engine with database/user `owj_analytics`; Analytics must have no grants on `owj_web` or `owj_chat`.
-
-Proposed commands after Web publishes matching endpoints, proxy routes, Mongo user, and network:
+Install the Node 24 dependencies in each checkout. From Analytics run the following against an existing Web development setup. The first command checks mounts, credentials and database targets. The launcher can start real collectors and CRM notifications according to the Web root `.env`.
 
 ```bash
-ANALYTICS_LOCAL_ENV_FILE=.env.analytics.local docker compose -f compose.local.yaml config --quiet
-ANALYTICS_LOCAL_ENV_FILE=.env.analytics.local docker compose -f compose.local.yaml up -d --build analytics-api analytics-dashboard
+bash ../owjamlak/integration/scripts/dev.sh check
+npm run dev:owj
 ```
 
-Workers require an explicit opt-in and must use mock providers for local tests:
+In a second terminal use `npm run check:market:docker` and `npm run logs:market`. Use `npm run dev:stop` to stop the stack without removing volumes. See the [API acceptance guide](ANALYTICS_MARKET_API_V1.md).
+
+## Separate API
+
+For a separate backend on an existing Docker network, copy `deploy/env.analytics.local.example` to `.env.analytics.local`. Configure the network and distinct Web service credentials. The example uses an existing authenticated MongoDB replica set and a separate Analytics database. Keep the optional provider workers disabled for synthetic tests.
 
 ```bash
-docker compose -f compose.local.yaml --profile workers up -d analytics-crawler analytics-scorer
+export ANALYTICS_LOCAL_ENV_FILE=.env.analytics.local
+docker compose -f compose.local.yaml config --quiet
+docker compose -f compose.local.yaml up -d --build analytics-api
 ```
 
-Do not run the workers command with real provider credentials. The shared proxy must route the Analytics host to dashboard content, API/auth paths to `analytics-api:4567`, and return 404 for `/internal/*` publicly.
+The API has no published host port. Use the private service name `analytics-api:4567` for this Compose file. The shared stack uses `analytics:4567`.
 
 ## Database workflow
 
-The initializer now covers 16 collections/models and 63 declared indexes, including TTL-backed session/state collections. It remains dry-run first. Synthetic seeding is also dry-run first:
+Run these commands only in an isolated synthetic environment with the correct local `MONGODB_URI`. Review the plan before applying indexes and verify the backup before confirming it.
 
 ```bash
 MONGODB_DB_NAME=owj_analytics npm run db:plan
@@ -33,12 +37,3 @@ MONGODB_DB_NAME=owj_analytics npm run db:seed:synthetic -- --apply --confirm-dat
 ```
 
 The seed apply refuses any database except `owj_analytics` and any host except `mongo`, localhost, or loopback. It creates only three fixed synthetic public listings and invokes no crawler.
-
-## Status
-
-- **Implemented:** non-root main image, separate unprivileged dashboard image, optional worker profiles, no published internal route, readiness, local env template, dry-run seed.
-- **Mock-tested:** empty database contracts and seed dry run.
-- **Real locally tested:** dashboard build and Compose config rendering; no containers or database started.
-- **Blocked:** Web-owned Nginx host routing, shared Mongo user/grants, real identity endpoints.
-- **Deferred:** replica/user isolation proof, index apply, restart/browser suite, resource measurements in containers.
-

@@ -494,7 +494,6 @@ export function createAnalyticsServer({
   analytics,
   crawler,
   logger,
-  resourceMonitor = null,
   identityAdapter = null,
   divarOptions,
   divarPrivateOptions,
@@ -1363,9 +1362,12 @@ export function createAnalyticsServer({
         const requireWeb = config.apiOnly || identity.enabled || delegated;
         const identityReady = !requireWeb || Boolean(identity.client?.configured &&
           (!config.apiOnly || config.security?.webServiceToken));
-        return sendJson(response, identityReady ? 200 : 503, {
-          status: identityReady ? "ready" : "not-ready",
+        const storageReady = !config.mongoUri || store.mongo?.connection?.readyState === 1;
+        const ready = identityReady && storageReady;
+        return sendJson(response, ready ? 200 : 503, {
+          status: ready ? "ready" : "not-ready",
           service: "owj-market-analytics",
+          storageReady,
           storage: config.mongoUri ? "mongodb" : "json",
           webIdentity: requireWeb
             ? identityReady
@@ -2220,7 +2222,6 @@ export function createAnalyticsServer({
           limit,
           districts,
           area,
-          city,
           category,
           advertiserType,
         } = options;

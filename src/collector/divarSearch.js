@@ -170,5 +170,3 @@ export async function fetchApartmentAreaListings(
     stopReason,
   };
 }
-
-export const _divarSearchConstants = { SEARCH_ENDPOINT };

@@ -1,6 +1,8 @@
 # Ouj Melk Market Analytics
 
-The [OwjAmlak market API guide](docs/platform/ANALYTICS_MARKET_API_V1.md) covers the UI migration, private routes and local acceptance checks. Run `npm run test:market-api` for the focused offline suite. The dashboard now runs inside OwjAmlak.
+The [OwjAmlak market API guide](docs/platform/ANALYTICS_MARKET_API_V1.md) covers the UI migration, private routes and local acceptance checks. Run `npm run test:market-api` for the focused offline suite. OwjAmlak serves every screen. Analytics runs the private API, collectors and scorer. Install dependencies with `npm ci` on Node 24, including on a fresh checkout. Playwright supports the collector.
+
+See the [production readiness checklist](docs/platform/PRODUCTION_READINESS.md) and [deployment guide](DEPLOYMENT.md).
 
 Collection/history phase 1 now uses MongoDB-backed resumable neighborhood jobs,
 separate discovery/detail/refresh priorities, and advertisement activity history.
@@ -41,7 +43,7 @@ listings.json -> scoring-ready.json -> scoring model -> scored-listings.json
 Run it from the repository root:
 
 ```bash
-npm run score:analytics
+npm run score
 ```
 
 Cleaning rejects records with unsafe required values (category, price, area, or
@@ -142,12 +144,12 @@ The standard durable crawler rotates through three Tehran neighborhoods per batc
 The Compose project builds and runs only this `owj-market-analytics` directory. It starts a crawl automatically, schedules the next run after the configured interval, restarts after failures or Docker daemon restarts, and persists both data and logs on the host:
 
 ```bash
-cd ~/Documents/git/owjcrawler/owj-market-analytics
+cd ~/Documents/git/owj-market-analytics
 docker compose up -d --build
 docker compose logs -f
 ```
 
-Open `http://127.0.0.1:4567/`. The bind mounts keep results in `data/` and logs in `logs/`, so rebuilding the image does not erase them. Useful commands:
+Check `curl --fail http://127.0.0.1:4567/health`. The bind mounts keep results in `data/` and logs in `logs/`, so rebuilding the image does not erase them. Useful commands:
 
 ```bash
 docker compose ps
@@ -226,7 +228,7 @@ The `/events` endpoint provides the latest in-memory log records as JSON.
 ## Tests
 
 ```bash
-npm run test:analytics
+npm test
 ```
 
 Tests cover public-field projection, PII removal, contact endpoint blocking, schema constraints, coordinate-cell calculations, coordinate-only nearby comparisons, online model migration and updates, scoring, missing-coordinate exclusion, and rental exclusion.

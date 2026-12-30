@@ -1,6 +1,5 @@
 import "dotenv/config";
 import fs from "node:fs/promises";
-import path from "node:path";
 import mongoose from "mongoose";
 import { config } from "../src/config.js";
 import { ModelVersion } from "../src/models/scoringState.js";

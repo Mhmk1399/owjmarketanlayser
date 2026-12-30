@@ -110,9 +110,5 @@ export function createLocationHierarchy(places) {
 
 export const loadPlaces = (file = DEFAULT_PLACES_FILE) => JSON.parse(fs.readFileSync(file, "utf8"));
 export const locationHierarchy = createLocationHierarchy(loadPlaces());
-export const getChildren = locationHierarchy.getChildren;
-export const getPath = locationHierarchy.getPath;
-export const getNodeBySlug = locationHierarchy.getNodeBySlug;
 export const getNodeById = locationHierarchy.getNodeById;
-export const findTehranNeighborhoods = locationHierarchy.findTehranNeighborhoods;
 export const resolveListingLocation = locationHierarchy.resolveListingLocation;

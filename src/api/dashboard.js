@@ -37,7 +37,6 @@ export function buildDashboardPayload({
   const coordinatesAvailable = inScope.filter((listing) => (
     Number.isFinite(listing.coordinates?.latitude) && Number.isFinite(listing.coordinates?.longitude)
   )).length;
-  const missingCoordinates = inScope.length - coordinatesAvailable;
   const areaChecks = inScope.map(sameArea).filter((value) => value !== null);
   const areaMatches = areaChecks.filter(Boolean).length;
   const completeListings = inScope.filter((listing) => (
@@ -242,5 +241,3 @@ export function buildDashboardPayload({
     disclaimer: analyticsDocument.disclaimer ?? null,
   };
 }
-
-export const dashboardHelpers = { ratio, average, sameArea };

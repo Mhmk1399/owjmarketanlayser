@@ -72,5 +72,3 @@ export function resolvePublication({ text = null, at = null, source = null } = {
   if (existingAt) return { text: text || existing?.text || null, at: existingAt, source: existing.source || "first-seen-fallback" };
   return { text: text || null, at: now, source: "first-seen-fallback" };
 }
-
-export const _publicationTimeHelpers = { latinDigits, normalizedText, validDate };

@@ -37,13 +37,11 @@ services:
       ANALYTICS_PROCESS_ROLE: api
       ANALYTICS_API_ONLY: "true"
       ANALYTICS_WEB_IDENTITY_ENABLED: "false"
+      ANALYTICS_LEGACY_HUMAN_TOKENS_ENABLED: "false"
       ANALYTICS_HOST: 0.0.0.0
       ANALYTICS_PORT: "4567"
       ANALYTICS_AUTO_CRAWL: "false"
       ANALYTICS_CRAWLER_CONTROL_URL: http://analytics-crawler:4568
-      ANALYTICS_CONSULTANT_TOKEN: ${ANALYTICS_CONSULTANT_TOKEN:?Set ANALYTICS_CONSULTANT_TOKEN}
-      ANALYTICS_ANALYST_TOKEN: ${ANALYTICS_ANALYST_TOKEN:?Set ANALYTICS_ANALYST_TOKEN}
-      ANALYTICS_OPERATOR_TOKEN: ${ANALYTICS_OPERATOR_TOKEN:?Set ANALYTICS_OPERATOR_TOKEN}
       ANALYTICS_WEB_SERVICE_TOKEN: ${ANALYTICS_WEB_SERVICE_TOKEN:?Set ANALYTICS_WEB_SERVICE_TOKEN}
     networks:
       - analytics-internal
@@ -52,7 +50,7 @@ services:
     cpus: 1.0
     mem_limit: 1536m
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4567/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4567/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -145,7 +143,7 @@ networks:
     internal: false
   web_app-network:
     external: true
-    name: web_app-network
+    name: ${OWJ_WEB_NETWORK:-web_app-network}
 
 volumes:
   crawler-data:

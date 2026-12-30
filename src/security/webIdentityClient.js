@@ -167,6 +167,3 @@ export class WebIdentityClient {
     return { version: 1, listings };
   }
 }
-
-export const WEB_ANALYTICS_SCOPES = ALLOWED_SCOPES;
-

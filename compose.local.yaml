@@ -15,7 +15,6 @@ x-analytics-api: &analytics-api
     ANALYTICS_AUTO_CRAWL: "false"
     ANALYTICS_WEB_IDENTITY_ENABLED: "false"
     ANALYTICS_API_ONLY: "true"
-    ANALYTICS_ALLOW_INSECURE_LOCAL_COOKIE: "true"
   networks: [owj_platform]
 
 services:

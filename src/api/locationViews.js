@@ -78,5 +78,3 @@ export function buildLocationView({ identifier = "iran", listings = [], scoredLi
     }),
   };
 }
-
-export const locationViewHelpers = { median, listingBelongsTo, listingIsInFocus, summarize };

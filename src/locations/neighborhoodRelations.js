@@ -19,5 +19,3 @@ export function approvedNeighborhoodRelation(requested, actual) {
   const key = `${normalizePersianText(requested)}\u0000${normalizePersianText(actual)}`;
   return relationKeys.has(key);
 }
-
-export const neighborhoodRelations = RELATIONS;

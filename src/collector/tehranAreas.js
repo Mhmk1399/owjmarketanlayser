@@ -160,11 +160,3 @@ export function buildApartmentAreaQueue(
     limit: perAreaLimit,
   }));
 }
-
-export const _tehranAreaConstants = {
-  PLACES_URL,
-  TEHRAN_PLACE_ID,
-  DISTRICT_PLACE_TYPE,
-  BUY_APARTMENT_URL,
-  FOCUS_AREAS_FILE,
-};

@@ -16,6 +16,7 @@ const apply = process.argv.includes("--apply");
 const allowRemoteTarget = process.argv.includes("--allow-remote-target");
 const backupConfirmed = process.argv.includes("--backup-confirmed");
 const confirmedName = argument("--confirm-database");
+if (apply && !confirmedName) throw new Error("--apply requires --confirm-database");
 const databaseName = validateAnalyticsDatabaseTarget(config.mongoDbName, apply ? confirmedName : null);
 
 if (!config.mongoUri) throw new Error("MONGODB_URI is required");

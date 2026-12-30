@@ -236,5 +236,3 @@ export async function runScoringPipeline(
     throw error;
   }
 }
-
-export const pipelineDefaults = DEFAULT_PATHS;

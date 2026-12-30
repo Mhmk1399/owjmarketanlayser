@@ -4,7 +4,13 @@ node_modules
 data
 logs
 npm-debug.log*
-dashboard/node_modules
+dashboard
+public
+next-persian-fonts
+**/*.archive
+deploy
+docs
+test
 Dockerfile*
 compose*.yaml
 .env.production.kashano

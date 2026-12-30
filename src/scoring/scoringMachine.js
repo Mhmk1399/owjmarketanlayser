@@ -519,5 +519,3 @@ export function scoreListings(
     },
   };
 }
-
-export const scoringHelpers = { localEvidence, scoreBand };

@@ -15,7 +15,7 @@ const headers = {
   "x-owj-authorization-established-at": new Date(Date.now() - 60000).toISOString(),
 };
 
-async function fixture(t, { apiOnly = false, storeOverrides = {} } = {}) {
+async function fixture(t, { apiOnly = false, mongoUri = null, storeOverrides = {} } = {}) {
   const calls = [];
   const logs = [];
   const log = (...args) => logs.push(args);
@@ -51,7 +51,7 @@ async function fixture(t, { apiOnly = false, storeOverrides = {} } = {}) {
   };
   const server = createAnalyticsServer({
     identityAdapter, store, analytics: {}, crawler,
-    config: { apiOnly, paths: {}, security: { webServiceToken: "mock-web-service" }, neshanMapKey: "test-map-key" },
+    config: { apiOnly, mongoUri, paths: {}, security: { webServiceToken: "mock-web-service" }, neshanMapKey: "test-map-key" },
     logger: { info: log, warn: log, error: log, getRecent: () => [] },
     async onboardDivarAccount() { throw new Error("never-log-private-data"); },
   });
@@ -109,6 +109,20 @@ test("API-only mode serves internal data and probes with all old browser entry p
   assert.equal((await send("/map-config")).status, 503);
   assert.equal((await fetch(base + "/ready")).status, 503);
   assert.equal((await fetch(base + "/health")).status, 200);
+});
+
+test("readiness follows Mongo connectivity independently of process health", async t => {
+  const connection = { readyState: 0 };
+  const { base } = await fixture(t, {
+    apiOnly: true, mongoUri: "mongodb://example.invalid", storeOverrides: { mongo: { connection } },
+  });
+  for (const readyState of [0, 2, 1, 3, 0, 1]) {
+    connection.readyState = readyState;
+    const ready = await fetch(base + "/ready");
+    assert.equal(ready.status, readyState === 1 ? 200 : 503);
+    assert.equal((await ready.json()).storageReady, readyState === 1);
+    assert.equal((await fetch(base + "/health")).status, 200);
+  }
 });
 
 function example(path) {

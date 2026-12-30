@@ -86,6 +86,6 @@ All paths below are relative to `/internal/v1/market`. [The route table](../../s
 
 ## Cutover and rollback
 
-`ANALYTICS_API_ONLY=true` is the default. The API serves internal v1 APIs, the separately authenticated Android collector and the health and readiness probes. Legacy HTML, browser endpoints, cookie authentication, callbacks, push and the legacy SMS webhook return 404. Readiness requires configured Web credentials and identity URLs. Every delegated call checks the acting account.
+`ANALYTICS_API_ONLY=true` is the default. The API serves internal v1 APIs, the separately authenticated Android collector and the health and readiness probes. Legacy HTML, browser endpoints, cookie authentication, callbacks, push and the legacy SMS webhook return 404. Production startup requires MongoDB. Readiness requires configured Web credentials and identity URLs and a connected MongoDB store when enabled. Every delegated call checks the acting account.
 
 The old development host redirects recognized page bookmarks to Web and rejects API calls. The standalone dashboard was removed. To roll back, restore matching previous Web, Analytics and proxy versions together. Changing the API flag alone cannot restore the removed UI.

@@ -6,11 +6,19 @@ import { fileURLToPath } from "node:url";
 import * as scoring from "../src/scoring/scoringWorkshopModel.js";
 import * as listingText from "../src/utils/listingText.js";
 
-test("the API and workers do not import the dashboard or its browser packages", async () => {
-  for (const root of ["src", "kashano"]) {
+test("the deployment packages contain backend code only", async () => {
+  for (const path of ["../package.json", "../kashano/package.json"]) {
+    const pkg = JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
+    for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) {
+      assert.doesNotMatch(name, /^(?:react|react-dom|vite|next|leaflet|maplibre-gl|@neshan-maps-platform\/.*)$/);
+    }
+  }
+  for (const root of ["src", "kashano", "scripts"]) {
     const dir = fileURLToPath(new URL("../" + root, import.meta.url));
     for (const filename of await readdir(dir, { recursive: true })) {
-      if (!/\.[cm]?js$/.test(filename) || filename.includes("node_modules")) continue;
+      if (filename.includes("node_modules")) continue;
+      assert.doesNotMatch(filename, /\.(?:jsx|tsx|css|html|webmanifest|woff2?|ttf)$/i);
+      if (!/\.[cm]?js$/.test(filename)) continue;
       const source = await readFile(join(dir, filename), "utf8");
       assert.doesNotMatch(source,
         /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)["'](?:[^"']*\/dashboard\/|(?:react|react-dom|vite|@neshan-maps-platform)(?:\/|["']))/,

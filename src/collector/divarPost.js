@@ -438,14 +438,3 @@ export function adaptPublicPostDocument(document, discovered) {
     extractionSource: "posts-v2",
   };
 }
-
-export const _divarPostHelpers = {
-  collectWidgets,
-  subcategoryFor,
-  attributesFrom,
-  amenitiesFrom,
-  imagesFrom,
-  advertiserSignalsFrom,
-  descriptionFrom,
-  publicationFrom,
-};
