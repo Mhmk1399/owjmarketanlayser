@@ -1,3 +1,9 @@
+import { Agent, fetch as directFetch } from "undici";
+
+// Keep provider traffic independent of the process-wide proxy dispatcher.
+const neshanAgent = new Agent({ connections: 6, connectTimeout: 8_000 });
+const requestNeshan = (url, options) => directFetch(url, { ...options, dispatcher: neshanAgent });
+
 const NEARBY_ENDPOINT = "https://api.neshan.org/v1/nearby";
 const PEDESTRIAN_ROUTE_ENDPOINT = "https://api.neshan.org/v4/direction";
 const DEFAULT_RADIUS_METERS = 1_500;
@@ -39,9 +45,11 @@ function finiteNonNegative(value) {
 }
 
 function validatePoint(point, label) {
-  const latitude = Number(point?.latitude);
-  const longitude = Number(point?.longitude);
+  const parse = value => typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : NaN;
+  const latitude = parse(point?.latitude);
+  const longitude = parse(point?.longitude);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || (latitude === 0 && longitude === 0)
     || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
     throw new NeshanServiceError(`${label} coordinates are unavailable or invalid`, {
       code: "invalid-coordinates",
@@ -54,10 +62,11 @@ async function responsePayload(response) {
   try { return await response.json(); } catch { return null; }
 }
 
-async function neshanJson(url, { apiKey, fetchImpl, service }) {
+async function neshanJson(url, { apiKey, fetchImpl, service, signal = AbortSignal.timeout(15_000) }) {
   const response = await fetchImpl(url, {
     headers: { "Api-Key": apiKey, Accept: "application/json" },
-    signal: AbortSignal.timeout(15_000),
+    redirect: "error",
+    signal,
   });
   const payload = await responsePayload(response);
   if (!response.ok) {
@@ -70,7 +79,7 @@ async function neshanJson(url, { apiKey, fetchImpl, service }) {
   return payload || {};
 }
 
-export async function fetchPedestrianRoute({ origin, destination, apiKey, fetchImpl = fetch }) {
+export async function fetchPedestrianRoute({ origin, destination, apiKey, fetchImpl = requestNeshan, signal }) {
   if (!apiKey) throw new NeshanServiceError("Neshan services key is not configured", { code: "missing-api-key", service: "pedestrian-routing" });
   const safeOrigin = validatePoint(origin, "Origin");
   const safeDestination = validatePoint(destination, "Destination");
@@ -79,7 +88,7 @@ export async function fetchPedestrianRoute({ origin, destination, apiKey, fetchI
   url.searchParams.set("origin", `${safeOrigin.latitude},${safeOrigin.longitude}`);
   url.searchParams.set("destination", `${safeDestination.latitude},${safeDestination.longitude}`);
   url.searchParams.set("alternative", "false");
-  const payload = await neshanJson(url, { apiKey, fetchImpl, service: "pedestrian routing" });
+  const payload = await neshanJson(url, { apiKey, fetchImpl, signal, service: "pedestrian routing" });
   const route = payload.routes?.[0];
   if (!route?.legs?.length) {
     throw new NeshanServiceError("Neshan returned no pedestrian route", {
@@ -98,12 +107,12 @@ export async function fetchPedestrianRoute({ origin, destination, apiKey, fetchI
   };
 }
 
-async function fetchNearbyLayer({ origin, category, layer, radiusMeters, limit, apiKey, fetchImpl }) {
+async function fetchNearbyLayer({ origin, category, layer, radiusMeters, limit, apiKey, fetchImpl, signal }) {
   const url = new URL(NEARBY_ENDPOINT);
   url.searchParams.set("location", `${origin.latitude},${origin.longitude}`);
   url.searchParams.set("layer", layer);
   url.searchParams.set("searchRadius", String(radiusMeters));
-  const payload = await neshanJson(url, { apiKey, fetchImpl, service: `nearby ${layer}` });
+  const payload = await neshanJson(url, { apiKey, fetchImpl, signal, service: `nearby ${layer}` });
   return (payload.layerPoints?.nearestPoints || []).slice(0, limit).flatMap((item) => {
     let coordinates;
     try { coordinates = validatePoint(item.location, "Nearby place"); } catch { return []; }
@@ -133,17 +142,17 @@ function routingUnavailable(error) {
     && ([480, 481, 482, 483, 484, 485].includes(error.status) || error.code === "missing-api-key");
 }
 
-async function addPedestrianRoutes(places, { origin, apiKey, fetchImpl, concurrency }) {
+async function addPedestrianRoutes(places, { origin, apiKey, fetchImpl, concurrency, signal }) {
   let cursor = 0;
   let disabled = false;
   const output = [...places];
   const worker = async () => {
-    while (!disabled) {
+    while (!disabled && !signal.aborted) {
       const index = cursor;
       cursor += 1;
       if (index >= output.length) return;
       try {
-        const route = await fetchPedestrianRoute({ origin, destination: output[index].coordinates, apiKey, fetchImpl });
+        const route = await fetchPedestrianRoute({ origin, destination: output[index].coordinates, apiKey, fetchImpl, signal });
         output[index] = {
           ...output[index],
           distanceMeters: route.distanceMeters,
@@ -164,7 +173,7 @@ export async function fetchNearbyPlaces({
   latitude,
   longitude,
   apiKey,
-  fetchImpl = fetch,
+  fetchImpl = requestNeshan,
   radiusMeters = DEFAULT_RADIUS_METERS,
   resultsPerLayer = DEFAULT_RESULTS_PER_LAYER,
   includePedestrianRoutes = true,
@@ -175,8 +184,11 @@ export async function fetchNearbyPlaces({
   const safeRadius = Math.min(10_000, Math.max(100, Math.round(Number(radiusMeters) || DEFAULT_RADIUS_METERS)));
   const safeLimit = Math.min(20, Math.max(1, Math.round(Number(resultsPerLayer) || DEFAULT_RESULTS_PER_LAYER)));
   const fetchedAt = new Date().toISOString();
+  // The Web gateway times out after 20 seconds. Share a single deadline
+  // across all layers and routes, keeping estimates when walking routes lag.
+  const signal = AbortSignal.timeout(15_000);
   const results = await Promise.allSettled(PUBLIC_TRANSPORT_LAYERS.map(({ category, layer }) => fetchNearbyLayer({
-    origin, category, layer, radiusMeters: safeRadius, limit: safeLimit, apiKey, fetchImpl,
+    origin, category, layer, radiusMeters: safeRadius, limit: safeLimit, apiKey, fetchImpl, signal,
   })));
   const places = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   if (!places.length) {
@@ -185,7 +197,7 @@ export async function fetchNearbyPlaces({
   }
   const routed = includePedestrianRoutes
     ? await addPedestrianRoutes(places, {
-      origin, apiKey, fetchImpl, concurrency: Math.min(6, Math.max(1, routeConcurrency)),
+      origin, apiKey, fetchImpl, signal, concurrency: Math.min(6, Math.max(1, routeConcurrency)),
     })
     : places;
   return routed

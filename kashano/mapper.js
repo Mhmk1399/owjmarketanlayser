@@ -3,6 +3,7 @@ import { locationHierarchy } from "../src/locations/hierarchy.js";
 import { FeedError } from "./client.js";
 import { leadId } from "./services/kashanoService.js";
 import { defaultAreas } from "./feed.js";
+import { kashanoMapPoint } from "../src/kashano/mapPoint.js";
 
 function number(input, min = 0, max = Number.MAX_SAFE_INTEGER) {
   const value = Array.isArray(input) ? input[0] : input;
@@ -116,6 +117,7 @@ export function mapDetail(job, detail, existing, config, now, areas = defaultAre
   return toPublicMarketListing({
     token: "kashano_" + job._id, url: null, title, category: "real-estate", subcategory,
     city, neighborhood, property,
+    coordinates: areas.has(f.kashanoAreaId) ? kashanoMapPoint(detail.address) : null,
     pricing: sale ? { price, pricePerMeter: unitPrice } : {
       deposit, rent, isFullMortgage: f.deal === "MORTGAGE" || (deposit > 0 && rent === 0) ? true : null,
     },

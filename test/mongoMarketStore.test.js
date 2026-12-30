@@ -168,11 +168,13 @@ test("Mongo catalog score filters use the active model and attach matching score
 
 test("Mongo store persists the listing before updating its cache and records changes in Mongo", async () => {
   const calls = [];
-  const listingModel = { async replaceOne(filter, value) { calls.push(["listing", filter, value]); } };
+  const listingModel = { async updateOne(filter, value) { calls.push(["listing", filter, value]); } };
   const observationModel = { async updateOne(filter, value, options) { calls.push(["observation", { filter, value, options }]); } };
   const store = new MongoMarketStore({}, logger, { mongoUri: "mongodb://example", listingModel, observationModel });
   const value = listing();
-  const result = await store.upsertListing(value, "run-one");
+  const result = await store.upsertListing({ ...value, contactPhone: "private", contactRetryAt: new Date() }, "run-one");
+  assert.ok(calls[0][2].$set);
+  assert.doesNotMatch(JSON.stringify({ result, calls }), /contactPhone|contactRetryAt/);
   assert.deepEqual(calls.map(([kind]) => kind), ["listing", "observation"]);
   assert.equal(result.listing.lifecycle.lastConfirmedRunId, "run-one");
   assert.equal(store.getListing("mongo-one").token, "mongo-one");

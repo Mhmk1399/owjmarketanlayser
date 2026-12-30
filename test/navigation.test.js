@@ -8,7 +8,7 @@ import { createAnalyticsServer } from "../src/api/server.js";
 const analystToken = "test-analyst-token-00000000000000000";
 const analystHeaders = { authorization: `Bearer ${analystToken}` };
 
-test("data quality serves the HTML shell but both JSON routes require a Web superadmin", async (t) => {
+test("the legacy data quality endpoints require a Web superadmin even when HTML is requested", async (t) => {
   const directory = path.join(os.tmpdir(), `owj-navigation-${randomUUID()}`);
   const operatorToken = "test-operator-token-0000000000000000";
   const identityAdapter = {
@@ -43,9 +43,9 @@ test("data quality serves the HTML shell but both JSON routes require a Web supe
   const page = await fetch(`${origin}/data-quality`, {
     headers: { accept: "text/html" },
   });
-  assert.equal(page.status, 200);
-  assert.match(page.headers.get("content-type"), /text\/html/);
-  assert.match(await page.text(), /<div id="root">/);
+  assert.equal(page.status, 401);
+  assert.match(page.headers.get("content-type"), /application\/json/);
+  assert.equal((await page.json()).error, "session-required");
 
   for (const endpoint of ["/data-quality-data", "/data-quality"]) {
     const request = (headers = {}) => fetch(`${origin}${endpoint}`, {

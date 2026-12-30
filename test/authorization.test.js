@@ -38,54 +38,22 @@ test("privileged requests fail closed for missing, wrong, and under-scoped crede
   assert.equal(authorizeAnalyticsRequest(request("GET"), "/listings", {}).ok, true);
 });
 
-test("only the install manifest, push worker, favicon and versioned PNG files extend the public asset routes", () => {
-  for (const path of ["/market.webmanifest", "/market-sw.js", "/favicon.ico", "/assets/owj-market-v1/icon-192.png"]) {
-    for (const method of ["GET", "HEAD"]) assert.equal(classifyAnalyticsRequest(method, path).audience, "public");
-    assert.equal(authorizeAnalyticsRequest(request("POST"), path, TOKENS).ok, false);
-  }
-  for (const path of ["/future.webmanifest", "/other-sw.js", "/other.ico", "/assets/private/icon.png",
-    "/assets/owj-market-v1/notes.json", "/assets/owj-market-v1/more/icon.png", "/internal/v1/listings"]) {
-    assert.equal(authorizeAnalyticsRequest(request("GET"), path, TOKENS).ok, false);
-  }
-});
-
-test("install metadata and versioned icons are served with correct MIME and cache headers", async (t) => {
+test("retired dashboard pages, assets and worker are unavailable on the API", async (t) => {
   const server = createAnalyticsServer({
-    config: { paths: {}, security: TOKENS }, store: {}, analytics: {}, crawler: {},
+    config: { apiOnly: true, paths: {}, security: TOKENS }, store: {}, analytics: {}, crawler: {},
     logger: { info() {}, warn() {}, error() {} },
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const manifest = await fetch(origin + "/market.webmanifest");
-  const worker = await fetch(origin + "/market-sw.js");
-  assert.equal(worker.status, 200);
-  assert.match(worker.headers.get("content-type"), /javascript/);
-  assert.equal(worker.headers.get("cache-control"), "no-cache");
-  assert.match(await worker.text(), /addEventListener\("push"/);
-  assert.equal(manifest.status, 200);
-  assert.match(manifest.headers.get("content-type"), /^application\/manifest\+json\b/);
-  assert.equal(manifest.headers.get("cache-control"), "no-cache");
-  const { icons, name, short_name: shortName, start_url: startUrl } = await manifest.json();
-  assert.equal(name, "رصدخانه بازار اوج ملک");
-  assert.equal(shortName, "بازار اوج ملک");
-  assert.equal(startUrl, "/catalog");
-  assert.ok(icons.some((icon) => icon.sizes === "192x192"));
-  assert.ok(icons.some((icon) => icon.sizes === "512x512"));
-  for (const { src } of icons) {
-    const path = new URL(src, manifest.url);
-    assert.equal(path.origin, origin);
-    assert.match(path.pathname, /^\/assets\/owj-market-v1\/[A-Za-z0-9_-]+\.png$/);
-    const response = await fetch(path, { method: "HEAD" });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("content-type"), "image/png");
-    assert.match(response.headers.get("cache-control"), /immutable/);
+  for (const path of ["/", "/catalog", "/market.webmanifest", "/market-sw.js", "/favicon.ico",
+    "/assets/owj-market-v1/icon-192.png", "/assets/private/icon.png", "/api/sms-webhook"]) {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await fetch(origin + path, { method });
+      assert.equal(response.status, 404, path);
+      assert.match(response.headers.get("content-type"), /application\/json/);
+    }
   }
-  const favicon = await fetch(origin + "/favicon.ico");
-  assert.equal(favicon.status, 200);
-  assert.equal(favicon.headers.get("content-type"), "image/x-icon");
-  assert.equal(favicon.headers.get("cache-control"), "no-cache");
-  assert.deepEqual([...new Uint8Array(await favicon.arrayBuffer()).slice(0, 4)], [0, 0, 1, 0]);
   assert.equal((await fetch(origin + "/internal/v1/listings")).status, 401);
 });
 
@@ -144,7 +112,7 @@ test("internal listing adapter accepts only the Web service credential", async (
   assert.equal((await response.json()).total, 0);
 });
 
-test("listing photo lookup is service-only, bounded and returns just public image URLs", async t => {
+test("listing photo lookup is service-only and returns only the count and bounded public image URLs", async t => {
   const calls = [];
   const server = createAnalyticsServer({
     config: { paths: {}, security: TOKENS }, store: { async listingPhotos(tokens) {
@@ -162,7 +130,7 @@ test("listing photo lookup is service-only, bounded and returns just public imag
   assert.equal((await send(Array(51).fill("sample"), TOKENS.webServiceToken)).status, 400);
   const result = await send(["sample", "sample"], TOKENS.webServiceToken);
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { listings: [{ token: "sample", images: [{ url: "https://s100.divarcdn.com/cover.webp" }] }] });
+  assert.deepEqual(await result.json(), { listings: [{ token: "sample", imageCount: 1, images: [{ url: "https://s100.divarcdn.com/cover.webp" }] }] });
   assert.deepEqual(calls, [["sample"]]);
 });
 

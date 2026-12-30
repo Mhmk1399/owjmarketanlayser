@@ -1,4 +1,5 @@
 import { privateSettings } from "../src/kashano/privateRecords.js";
+import { normalizeKashanoToken } from "../src/kashano/tokenStore.js";
 import { validateAnalyticsDatabaseTarget } from "../src/storage/analyticsDatabasePlan.js";
 
 export function settings(env, mode) {
@@ -8,17 +9,17 @@ export function settings(env, mode) {
     return n;
   };
   const writes = mode === "start" || mode === "once";
-  const token = env.KASHANO_AUTH_TOKEN?.trim().replace(/^Bearer\s+/i, "");
+  const standalonePreview = mode === "preview" && !env.MONGODB_URI;
+  const token = normalizeKashanoToken(env.KASHANO_AUTH_TOKEN);
   const device = env.KASHANO_DEV_ID?.trim();
-  if ((writes || mode === "preview") && (![token, device].every(s => s && /^[!-~]{1,8192}$/.test(s)))) {
-    throw new Error("Provide KASHANO_AUTH_TOKEN and KASHANO_DEV_ID");
-  }
+  if ((writes || mode === "preview") && !/^[!-~]{1,8192}$/.test(device ?? "")) throw new Error("Provide KASHANO_DEV_ID");
+  if (standalonePreview && !token) throw new Error("Provide KASHANO_AUTH_TOKEN for standalone preview");
   const currency = env.KASHANO_PRICE_UNIT?.trim().toUpperCase() || "TOMAN";
   if (!["TOMAN", "RIAL"].includes(currency)) throw new Error("KASHANO_PRICE_UNIT must be TOMAN or RIAL");
   if (writes && env.KASHANO_ENABLED !== "true") throw new Error("Set KASHANO_ENABLED=true to permit live ingestion");
   if (mode !== "preview" && !env.MONGODB_URI) throw new Error("MONGODB_URI must point to a MongoDB replica set");
-  const database = mode === "preview" ? null : validateAnalyticsDatabaseTarget(env.MONGODB_DB_NAME);
-  const privateStore = database && (writes || env.KASHANO_PRIVATE_DB || env.KASHANO_PRIVATE_KEY || mode === "detail" || mode === "coverage")
+  const database = standalonePreview ? null : validateAnalyticsDatabaseTarget(env.MONGODB_DB_NAME);
+  const privateStore = database && (writes || mode === "preview" || env.KASHANO_PRIVATE_DB || env.KASHANO_PRIVATE_KEY || mode === "detail" || mode === "coverage" || mode === "prepare-scores")
     ? privateSettings(database, env) : null;
   return {
     token, device, currency, privateStore, database,

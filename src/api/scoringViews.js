@@ -1,5 +1,5 @@
-import { hasDealComponents } from "../../dashboard/src/scoringWorkshopModel.js";
-import { listingTitle } from "../../dashboard/src/listingLabels.js";
+import { hasDealComponents } from "../scoring/scoringWorkshopModel.js";
+import { listingTitle } from "../utils/listingText.js";
 
 function round(value, digits = 2) {
   const factor = 10 ** digits;

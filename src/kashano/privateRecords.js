@@ -1,5 +1,7 @@
+import { assignmentPropertyFacts } from "./propertyFacts.js";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { FeedError, leadId } from "./identity.js";
+import { kashanoMapPoint } from "./mapPoint.js";
 
 export function privateSettings(primary, env) {
   const database = env.KASHANO_PRIVATE_DB || primary;
@@ -82,6 +84,32 @@ export function privateRecords(connection, config) {
     async counts() {
       const filter = validAt(new Date());
       return { summaries: await summaries.countDocuments(filter), details: await details.countDocuments(filter) };
+    },
+    async readMapPoint(id, actor) {
+      // Older normalized listings have no map point. Read a single active
+      // record on demand, subject to the same expiry and audit as photos.
+      const now = new Date();
+      const detail = await details.findOne({ ...validAt(now), _id: id }, { projection: { encrypted: 1 }, maxTimeMS: 2000 });
+      if (!detail) return null;
+      const point = kashanoMapPoint(open("detail", detail).address);
+      await reads.insertOne({ actor, externalId: id, operation: "map", at: now, expiresAt: new Date(+now + 30 * 86400000) });
+      return point;
+    },
+    async readAssignmentFacts(id, actor) {
+      const now = new Date();
+      const detail = await details.findOne({ ...validAt(now), _id: id }, { projection: { encrypted: 1 }, maxTimeMS: 2000 });
+      if (!detail) return null;
+      const fields = assignmentPropertyFacts(open("detail", detail));
+      await reads.insertOne({ actor, externalId: id, operation: "assignment-facts", at: now, expiresAt: new Date(+now + 30 * 86400000) });
+      return fields;
+    },
+    async readOwnerContacts(id, actor) {
+      const now = new Date();
+      const detail = await details.findOne({ ...validAt(now), _id: id }, { projection: { encrypted: 1 }, maxTimeMS: 2000 });
+      if (!detail) return [];
+      const { lead, contact } = open("detail", detail);
+      await reads.insertOne({ actor, externalId: id, operation: "assignment-owner", at: now, expiresAt: new Date(+now + 30 * 86400000) });
+      return [lead?.contact, contact].filter(Boolean).map(({ name, tel1, tel2 }) => ({ name, tel1, tel2 }));
     },
     async readImages(id, actor) {
       // Staff photo requests do not need a summary or the full admin response.

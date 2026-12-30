@@ -16,8 +16,13 @@ await mongoose.connect(config.mongoUri, {
   dbName: config.mongoDbName, autoIndex: false, serverSelectionTimeoutMS: 30_000,
   maxPoolSize: 5, minPoolSize: 1,
 });
-const scoring = new LiveScoringService({ config, store: null, logger, debounceMs: config.scoring.liveDebounceMs });
+const scoring = new LiveScoringService({
+  config, store: null, logger, debounceMs: config.scoring.liveDebounceMs,
+  onStatus: row => mongoose.connection.db.collection("scoring_activity").replaceOne(
+    { _id: "latest" }, row, { upsert: true, maxTimeMS: 3000 }),
+});
 let lastObservedCrawlEnd = null;
+let lastObservedKashano = 0;
 let timer = null;
 let stopping = false;
 const healthServer = http.createServer((request, response) => {
@@ -29,16 +34,26 @@ const healthServer = http.createServer((request, response) => {
 });
 
 async function checkForCompletedCrawl() {
-  const [state, activeModel] = await Promise.all([
+  const [feed, state, activeModel] = await Promise.all([
+    mongoose.connection.db.collection("kashano_state").findOne({ _id: "feed" }, { projection: { lastScoringChangeAt: 1 } }),
     ServiceState.findOne({ key: "crawler" }).select({ crawl: 1 }).lean(),
     ModelVersion.findOne({ kind: "batch-price", status: "active" }).select({ generatedAt: 1 }).lean(),
   ]);
   const crawl = state?.crawl;
   const endedAt = crawl?.endedAt ? new Date(crawl.endedAt).toISOString() : null;
-  if (crawl?.status !== "completed" || !endedAt || endedAt === lastObservedCrawlEnd) return;
-  lastObservedCrawlEnd = endedAt;
-  if (!activeModel?.generatedAt || new Date(activeModel.generatedAt) < new Date(endedAt)) {
+  const changedAt = Number(feed?.lastScoringChangeAt || 0);
+  const generatedAt = Number(activeModel?.generatedAt || 0);
+  const completed = crawl?.status === "completed" && endedAt && endedAt !== lastObservedCrawlEnd;
+  const refreshKashano = changedAt > lastObservedKashano && changedAt > generatedAt;
+  if (completed) lastObservedCrawlEnd = endedAt;
+  if (changedAt > lastObservedKashano) lastObservedKashano = changedAt;
+  if (completed && Date.parse(endedAt) > generatedAt) {
     await scoring.run(`completed-crawl:${crawl.runId || endedAt}`);
+  } else if (refreshKashano) {
+    scoring.requestUpdate("kashano-listings-changed");
+  } else if (scoring.lastFailureAt && Date.now() - scoring.lastFailureAt >= 300_000 &&
+      !scoring.running && !scoring.timer && Math.max(changedAt, Date.parse(endedAt) || 0) > generatedAt) {
+    scoring.requestUpdate("retry");
   }
 }
 

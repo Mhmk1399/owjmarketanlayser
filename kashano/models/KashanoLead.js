@@ -1,4 +1,4 @@
-import { Listing } from "../../src/models/listing.js";
+import { kashanoListingModel } from "../../src/kashano/listingModel.js";
 import { ListingObservation } from "../../src/models/listingObservation.js";
 import { ListingActivity } from "../../src/models/listingActivity.js";
 import { MongoMarketStore } from "../../src/storage/mongoMarketStore.js";
@@ -9,19 +9,10 @@ import { feedKey } from "../feed.js";
 // listing queries, activity diffs and buyer notifications.
 export function stagingStore(connection, logger, privateConfig) {
   const records = privateConfig ? privateRecords(connection, privateConfig) : null;
-  const clone = (model, collection) => {
-    const schema = model.schema.clone();
-    if (model === Listing) {
-      schema.clearIndexes();
-      schema.remove(["contactPhone", "contactFetchedAt"]);
-      for (const [keys, options] of model.schema.indexes()) {
-        if (options.unique) schema.index(keys, options);
-      }
-    }
-    return connection.models[collection] || connection.model(collection, schema, collection);
-  };
+  const clone = (model, collection) =>
+    connection.models[collection] || connection.model(collection, model.schema.clone(), collection);
   const store = new MongoMarketStore({}, logger, {
-    listingModel: clone(Listing, "kashano_listings"),
+    listingModel: kashanoListingModel(connection),
     activityModel: clone(ListingActivity, "kashano_activities"),
     observationModel: clone(ListingObservation, "kashano_observations"),
     listingCacheLimit: 0, reconcileCrawlerState: false, processRole: "kashano",

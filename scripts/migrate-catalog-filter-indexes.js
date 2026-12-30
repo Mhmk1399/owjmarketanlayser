@@ -5,6 +5,7 @@ import { config } from "../src/config.js";
 if (!config.mongoUri) throw new Error("MONGODB_URI is required");
 const apply = process.argv.includes("--apply");
 const definitions = [
+  { name: "catalog_active_token", keys: { token: 1, modelId: 1 } },
   {
     name: "active_score_rank",
     keys: { modelId: 1, rank: 1 },

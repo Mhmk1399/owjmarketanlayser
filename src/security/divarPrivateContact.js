@@ -20,7 +20,7 @@ function validKey(value) {
 }
 
 export function createDivarPrivateContact(options, identity, { fetchImpl = fetch, now = Date.now } = {}) {
-  if (!options?.privateContactEnabled || !identity.enabled) return null;
+  if (!options?.privateContactEnabled || (!identity.enabled && !identity.client?.configured)) return null;
   const key = validKey(options.tokenKey);
   if (!key) return null;
 

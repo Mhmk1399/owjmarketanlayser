@@ -18,3 +18,5 @@ deploy/server-nginx.conf
 deploy/server-web-compose.yml
 .env.production.kashano
 kashano/.env.*
+
+.env.production.divar

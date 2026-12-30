@@ -2,6 +2,7 @@ import { assertIdentity, identityFilter, divarScope } from "../collector/listing
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 import { Listing } from "../models/listing.js";
+import { kashanoListingModel } from "../kashano/listingModel.js";
 import { ListingObservation } from "../models/listingObservation.js";
 import { CrawlRun, ServiceState } from "../models/crawlState.js";
 import { ScoringScenario } from "../models/scoringScenario.js";
@@ -12,7 +13,7 @@ import { apartmentSaleSubcategory, inApartmentSaleSearch, nextLifecycleStatus } 
 import { withMongoRetry } from "./mongoRetry.js";
 import { persistScoringGeneration, promoteModel, rollbackModel } from "../scoring/modelRegistry.js";
 import { normalizeListingPage } from "./listingPagination.js";
-import { catalogQuery, catalogRows } from "./combinedCatalog.js";
+import { catalogQuery, catalogRows, scenarioRows } from "./combinedCatalog.js";
 import { DurableCrawlQueue } from "../collector/durableCrawlQueue.js";
 import { ListingActivity } from "../models/listingActivity.js";
 import { listingActivities, lifecycleActivities, possiblePropertyLink } from "../collector/listingHistory.js";
@@ -202,11 +203,15 @@ export class MongoMarketStore extends JsonMarketStore {
     return catalogRows(this.mongo.connection.db, this.listingModel.collection.name, tokens, options);
   }
 
+  scenarioRows(projection) {
+    return scenarioRows(this.mongo.connection.db, this.listingModel.collection.name, projection, this.catalogTokenFilter);
+  }
+
   async queryListings({ offset, limit, districts = [], city, area, category, transactionType, advertiserType, query, readiness, status,
     minPrice, maxPrice, minPricePerMeter, maxPricePerMeter, minArea, maxArea, minRooms, maxRooms, minYear,
     amenities = [], minScore, maxScore, minConfidence, maxRisk, scoreBand, seenAfter,
     minLatitude, maxLatitude, minLongitude, maxLongitude, sort = "newest", queryMaxTimeMs = 2_000,
-    rankedTokens, catalog } = {}) {
+    rankedTokens, scenarioScores, catalog } = {}) {
     ({ offset, limit } = normalizeListingPage({ offset, limit }));
     const filters = this.catalogTokenFilter.token ? [this.catalogTokenFilter] : [];
     const selectedDistricts = [...new Set((districts || []).filter(Boolean))].slice(0, 30);
@@ -258,23 +263,22 @@ export class MongoMarketStore extends JsonMarketStore {
     for (const amenity of amenities) filters.push({ [`amenities.${amenity}`]: true });
     const hasScoreFilter = [minScore, maxScore, minConfidence, maxRisk]
       .some(Number.isFinite) || (scoreBand && scoreBand !== "all");
+    const scoreCriteria = {};
+    const recommendation = {};
+    if (Number.isFinite(minScore)) recommendation.$gte = minScore;
+    if (Number.isFinite(maxScore)) recommendation.$lte = maxScore;
+    if (Object.keys(recommendation).length) scoreCriteria.recommendation = recommendation;
+    if (Number.isFinite(minConfidence)) scoreCriteria.confidence = { $gte: minConfidence };
+    if (Number.isFinite(maxRisk)) scoreCriteria.risk = { $lte: maxRisk };
+    if (scoreBand && scoreBand !== "all") scoreCriteria.band = scoreBand;
     let scoreByToken = new Map();
-    const emptyResult = () => catalog?.mode === "districts"
-      ? { total: 0, regions: Array.from({ length: 22 }, (_, i) => ({ region: i + 1, count: 0 })) }
-      : { total: 0, listings: [] };
-    if (!rankedTokens && hasScoreFilter) {
+    const emptyResult = () => ({ total: 0, listings: [] });
+    if (!catalog && !rankedTokens && hasScoreFilter) {
       const active = await this.mongoOperation("catalog-score.active-model", () =>
         this.modelVersionModel.findOne({ kind: "batch-price", status: "active" })
           .select({ modelId: 1 }).lean());
       if (!active) return emptyResult();
-      const scoreFilter = { modelId: active.modelId, ...this.catalogTokenFilter };
-      const recommendation = {};
-      if (Number.isFinite(minScore)) recommendation.$gte = minScore;
-      if (Number.isFinite(maxScore)) recommendation.$lte = maxScore;
-      if (Object.keys(recommendation).length) scoreFilter.recommendation = recommendation;
-      if (Number.isFinite(minConfidence)) scoreFilter.confidence = { $gte: minConfidence };
-      if (Number.isFinite(maxRisk)) scoreFilter.risk = { $lte: maxRisk };
-      if (scoreBand && scoreBand !== "all") scoreFilter.band = scoreBand;
+      const scoreFilter = { modelId: active.modelId, ...this.catalogTokenFilter, ...scoreCriteria };
       const matchingScores = await this.mongoOperation("catalog-score.filter", () =>
         this.listingScoreModel.find(scoreFilter)
           .select({ token: 1, rank: 1, recommendation: 1, confidence: 1, propertyQuality: 1, risk: 1, band: 1 })
@@ -292,13 +296,10 @@ export class MongoMarketStore extends JsonMarketStore {
       "area-desc": { "property.area": -1, token: 1 },
     }[sort] || { lastSeenAt: -1, token: 1 };
     if (catalog) {
-      const result = await catalogQuery(this.mongo.connection.db, this.listingModel.collection.name, {
-        filter, offset, limit, sortBy, maxTimeMS: queryMaxTimeMs, catalog: { ...catalog, rankedTokens },
+      return catalogQuery(this.mongo.connection.db, this.listingModel.collection.name, {
+        filter, offset, limit, sortBy, maxTimeMS: queryMaxTimeMs,
+        catalog: { ...catalog, rankedTokens, scenarioScores, scoreCriteria: hasScoreFilter ? scoreCriteria : null },
       });
-      for (const row of result.listings ?? []) {
-        if (scoreByToken.has(row.token)) row.marketScore = scoreByToken.get(row.token);
-      }
-      return result;
     }
     const projection = {
       _id: 0, schemaVersion: 1, token: 1, "source.provider": 1, url: 1, title: 1, description: 1,
@@ -394,7 +395,7 @@ export class MongoMarketStore extends JsonMarketStore {
 
   async listingPhotos(tokens) {
     return this.mongoOperation("listings.photos", () => this.listingModel.find(
-      { token: { $in: tokens } }, { _id: 0, token: 1, images: { $slice: 4 } },
+      { token: { $in: tokens } }, { _id: 0, token: 1, imageCount: 1, images: { $slice: 4 } },
     ).limit(tokens.length).maxTimeMS(1000).lean());
   }
 
@@ -489,14 +490,25 @@ export class MongoMarketStore extends JsonMarketStore {
     };
   }
 
-  async updateNearbyPlaces(token, nearbyPlaces) {
-    const existing = this.listings.get(token) || await this.loadListing(token);
-    if (!existing) return null;
-    const merged = { ...existing, nearbyPlaces };
-    await this.mongoOperation("listing.nearby.update", () =>
-      this.listingModel.updateOne({ token }, { $set: { nearbyPlaces } }, { runValidators: true }));
-    this.cacheListing(merged);
-    return merged;
+  async updateNearbyPlaces(token, nearbyPlaces, existing) {
+    if (!existing) existing = (await this.catalogRows([token])).get(token);
+    if (!existing || existing.token !== token) return null;
+    const kashano = existing.source?.provider === "kashano";
+    const model = kashano ? kashanoListingModel(this.mongo.connection) : this.listingModel;
+    // A worker can refresh the location while walking routes are in flight.
+    // A stale request must never attach those routes to a different position.
+    const filter = {
+      _id: existing._id, token, ...(kashano ? { "source.provider": "kashano" } : divarScope),
+      "coordinates.latitude": existing.coordinates?.latitude ?? null,
+      "coordinates.longitude": existing.coordinates?.longitude ?? null,
+      lastSeenAt: existing.lastSeenAt ?? null,
+    };
+    const result = await this.mongoOperation("listing.nearby.update", () =>
+      model.updateOne(filter, { $set: { nearbyPlaces } }, { runValidators: true, maxTimeMS: 4000 }));
+    if (!result.matchedCount) return null;
+    // The projected catalog row is incomplete and never belongs in the Divar cache.
+    if (!kashano && this.listings.has(token)) this.cacheListing({ ...this.listings.get(token), nearbyPlaces });
+    return { ...existing, nearbyPlaces };
   }
 
   async loadListing(token) {
@@ -590,6 +602,9 @@ export class MongoMarketStore extends JsonMarketStore {
         lastReconciledCycleId: existing?.lifecycle?.lastReconciledCycleId || null,
       },
     };
+    // Contact enrichment writes independently, including while a crawl is
+    // running. Do not copy its state into the public cache or history.
+    for (const key of ["contactPhone", "contactFetchedAt", "contactLeaseId", "contactRetryAt"]) delete merged[key];
     const observation = changed ? {
         token: merged.token,
         observedAt: merged.lastSeenAt,
@@ -599,10 +614,12 @@ export class MongoMarketStore extends JsonMarketStore {
         snapshot: merged,
       } : null;
     const persist = async (session = null) => {
-      await this.listingModel.replaceOne(
-        identityFilter(merged), merged,
-        { upsert: true, runValidators: true, ...(session ? { session } : {}) },
-      );
+      const options = { upsert: true, runValidators: true, ...(session ? { session } : {}) };
+      if (merged.source.provider === "kashano") {
+        await this.listingModel.replaceOne(identityFilter(merged), merged, options);
+      } else {
+        await this.listingModel.updateOne(identityFilter(merged), { $set: merged }, options);
+      }
       if (observation) await this.observationModel.updateOne(
         {
           token: observation.token,

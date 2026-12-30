@@ -1,18 +1,19 @@
 import http from "node:http";
-import { spawnSync } from "node:child_process";
 import { userInfo } from "node:os";
-import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import mongoose from "mongoose";
-import dotenv from "dotenv";
+import { localCompose, useLocalCompose } from "./commands.js";
+import { healthHandler } from "./workerHealth.js";
 import { StructuredLogger } from "../src/logging/logger.js";
 import { ResourceMonitor } from "../src/monitoring/resourceMonitor.js";
 import { createClient, diagnostics, FeedError } from "./client.js";
 import { settings } from "./config.js";
+import { workerTokenStore } from "../src/kashano/tokenStore.js";
 import { Worker } from "./engine.js";
 import { stagingStore } from "./models/KashanoLead.js";
 import { service, leadId, resolveAreas } from "./services/kashanoService.js";
 import { inFeed } from "./feed.js";
+import { prepareScores, scoreOptions } from "./prepareScores.js";
 import { backfillCoverage } from "./backfillCoverage.js";
 import { facts, mapDetail } from "./mapper.js";
 
@@ -57,17 +58,10 @@ async function preview(config) {
 async function start(db, config, targetId) {
   const monitor = new ResourceMonitor({ logger, role: "kashano" });
   let progress = Date.now();
-  let status = "starting";
   const worker = new Worker(db, config, {
     signal: stop.signal, logger, onProgress: () => { progress = Date.now(); },
   });
-  const health = http.createServer((req, res) => {
-    const alive = Date.now() - progress < 120000;
-    const ready = alive && mongoose.connection.readyState === 1 && status === "complete";
-    const code = req.url === "/health" ? (alive ? 200 : 503) : req.url === "/ready" ? (ready ? 200 : 503) : 404;
-    res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ status, alive, ready }));
-  });
+  const health = http.createServer(healthHandler(db.connection, config, () => progress));
   if (mode === "start") {
     await new Promise((resolve, reject) => {
       health.once("error", reject);
@@ -81,14 +75,13 @@ async function start(db, config, targetId) {
       const result = await worker.cycle(targetId);
       progress = Date.now();
       if (result.status !== "waiting") {
-        status = result.status;
+        const { status } = result;
         const level = ["complete", "stopped"].includes(status) ? "info" : status === "partial" ? "warn" : "error";
         logger[level]("kashano.cycle", "Kashano cycle finished", result);
         lastRun = result;
       } else {
-        const feed = result.feed;
-        status = feed.status ?? "starting";
-        lastRun = feed;
+        lastRun = result.feed;
+        if (await config.tokenStore.resume(lastRun)) continue;
       }
       if (mode === "once") {
         if (result.status === "waiting") logger.warn("kashano.waiting", "Lease or cooldown active", { nextPoll: lastRun.nextPoll, leaseUntil: lastRun.leaseUntil });
@@ -106,31 +99,13 @@ async function start(db, config, targetId) {
 }
 
 async function main() {
-  if (!["preview", "once", "status", "start", "detail", "coverage"].includes(mode)) throw new Error("invalid-command");
-  if (process.env.NODE_ENV !== "production") {
-    dotenv.config({ path: fileURLToPath(new URL(".env", import.meta.url)), quiet: true });
-    dotenv.config({ path: fileURLToPath(new URL(".env.private", import.meta.url)), quiet: true });
-    dotenv.config({ path: fileURLToPath(new URL("../.env", import.meta.url)), quiet: true });
-    // The local Owj replica set is reachable only from its Compose network.
-    // Never use a second Mongo address when this checkout targets that stack.
-    if (process.env.KASHANO_OWJ_COMPOSE === "true" && mode !== "preview") {
-      const cwd = fileURLToPath(new URL("../../owjamlak/", import.meta.url));
-      const args = ["compose", "-p", "owj-sprint2-integration", "--env-file", ".env",
-        "-f", "integration/compose.yaml", "-f", "integration/dev.compose.yaml"];
-      const foreground = process.argv[3] === "--foreground";
-      const command = mode === "start" ? ["up", ...(foreground ? [] : ["-d"]), "--no-deps", "analytics-kashano"]
-        : ["run", "--rm", "--no-deps", ...(!process.stdout.isTTY ? ["-T"] : []),
-            "analytics-kashano", "node", "kashano/index.js", ...process.argv.slice(2)];
-      // Match the local stack's dev.sh. Do not let exported application
-      // secrets or database settings override the sibling stack's .env.
-      const { PATH, HOME, DOCKER_CONFIG } = process.env;
-      const result = spawnSync("docker", [...args, ...command], {
-        cwd, stdio: "inherit", env: { PATH, HOME, DOCKER_CONFIG },
-      });
-      if (result.error) throw result.error;
-      process.exitCode = result.status ?? 1;
-      return;
-    }
+  if (!["preview", "once", "status", "start", "detail", "coverage", "prepare-scores"].includes(mode)) throw new Error("invalid-command");
+  if (useLocalCompose()) {
+    const foreground = process.argv[3] === "--foreground";
+    const command = mode === "start" ? ["up", ...(foreground ? [] : ["-d"]), "--no-deps", "analytics-kashano"]
+      : ["run", "--rm", "--no-deps", ...(!process.stdout.isTTY ? ["-T"] : []),
+          "analytics-kashano", "node", "kashano/index.js", ...process.argv.slice(2)];
+    return localCompose(command);
   }
   let config;
   try {
@@ -141,12 +116,22 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  if (mode === "preview") return preview(config);
+  if (mode === "preview" && !config.database) return preview(config);
   await mongoose.connect(config.mongoUri, {
     dbName: config.database, autoCreate: false, autoIndex: false, maxPoolSize: 4,
     serverSelectionTimeoutMS: 10000, socketTimeoutMS: 30000, waitQueueTimeoutMS: 10000,
   });
+  if (mode === "preview") {
+    config.tokenStore = workerTokenStore(mongoose.connection, config, { preview: true });
+    return preview(config);
+  }
   const db = stagingStore(mongoose.connection, logger, config.privateStore);
+  if (mode === "prepare-scores") {
+    const options = scoreOptions(process.argv.slice(3));
+    const result = await prepareScores(db, { ...options, signal: stop.signal });
+    logger.info("kashano.prepare-scores", "Kashano scoring preparation finished", result);
+    return;
+  }
   if (mode === "coverage") {
     logger.info("kashano.coverage", "Checked archived field availability", await backfillCoverage(db));
     return;
@@ -166,6 +151,8 @@ async function main() {
     return;
   }
   await db.init();
+  config.tokenStore = workerTokenStore(mongoose.connection, config);
+  await config.tokenStore.initialize();
   if (mode === "once" && input === "--pending") {
     config.pendingOnly = true;
     return start(db, config, null);

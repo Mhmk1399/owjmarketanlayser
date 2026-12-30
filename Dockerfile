@@ -3,17 +3,15 @@ FROM mcr.microsoft.com/playwright:v1.62.1-noble
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --omit=dev
 
-COPY dashboard ./dashboard
-COPY public ./public
 COPY schemas ./schemas
 COPY scripts ./scripts
 COPY src ./src
 COPY kashano ./kashano
 RUN node --check kashano/index.js && node -e "import('./kashano/engine.js')"
 
-RUN npm run build && npm prune --omit=dev
+RUN npm run build
 
 RUN chown -R pwuser:pwuser /app
 

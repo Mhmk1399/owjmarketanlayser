@@ -4,29 +4,33 @@ Run these commands from the **Analytics repository root** using Node 24 and the 
 
 ## Combined listings
 
-Open [آگهی‌ها](http://analytics.owj.localhost:18088/catalog) with a Web account that has catalog access. The page reads both Divar and saved Kashano listings from Analytics MongoDB. Choose **نمایش روی نقشه** to filter by municipal district. [District 14](http://analytics.owj.localhost:18088/catalog?map=1&region=14) is a direct example. District counts use your current filters across every page. Selecting **همهٔ مناطق** removes only the district selection.
+Open [آگهی‌ها](http://owj.localhost:18088/admin/market/catalog) with a Web account that has catalog access. The page shows Divar and saved Kashano listings with a phone number and a valid current score. The model currently scores eligible apartment sales. For older imports see [Prepare earlier Kashano imports for scoring](../docs/platform/KASHANO_SCORE_PREPARATION.md). Open [تحلیل مناطق](http://owj.localhost:18088/admin#district-analytics) to filter by municipal district. [District 14](http://owj.localhost:18088/admin/market/catalog?region=14) is a direct example. District counts use your current filters across every page. Selecting **همهٔ مناطق** removes only the district selection.
 
 The map uses simplified [Tehran municipal boundaries](https://github.com/Hoseinnematolahi/Iran-district-municipality-Geo-Json) from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). District assignments use the existing Divar neighborhood mapping and Kashano area directory. A multi-district neighborhood can contribute to more than one count.
 
-On a detail page, **خریداران من برای این ملک** compares the listing to active requirements personally assigned to the signed-in consultant in the central Owj CRM. Agency accounts have catalog access only. The first percentage describes the match. The second indicates how much of the request could be evaluated. Only the Web superadmin can see source labels, provider tools, raw Kashano details, data quality and source phone status.
+On a detail page, **خریداران من برای این ملک** compares the listing to active central Owj CRM requirements. Consultants see their own assignments, supervisors and marketing managers see their reporting branch, and superadmins see all active central cases including unassigned ones. Agency accounts have catalog access only. The first percentage describes the match. The second indicates how much of the request could be evaluated. Only the Web superadmin can see source labels, provider tools, raw Kashano details, data quality and source phone status.
+
+## Listing map and nearby stations
+
+The pool and existing Kashano bookmarks use the same OwjAmlak detail page. The map uses an approximate Kashano point rounded to three decimal places for staff. Older records can use an audited lookup of the encrypted address when a saved point is missing. The pool list and buyer queries skip that lookup. A superadmin with private detail access can see the original pin on the map. The address table omits coordinates.
+
+The Analytics API uses `NEXT_PUBLIC_NESHAN_MAP_KEY` to display Neshan and `NESHAN_SERVICE_KEY` to look up transit stops. A superadmin can refresh nearby stations from the detail page. Shared station distances use the approximate point. The page shows the last saved stations even when the map cannot load.
 
 ## Superadmin inspection
 
-Sign in to the Analytics dashboard using a Web account with `analytics:admin` (Web superadmin). Choose **آگهی‌های کاشانو** in the main navigation or **کاشانو** in the mobile dock. The list is at `/kashano`. Each listing opens at `/kashano/:id`, where `:id` is the provider's lead ID. Previous links to `/catalog?tab=kashano` open the new page.
+Sign in to OwjAmlak with a Web superadmin account. Open [آگهی‌های کاشانو](http://owj.localhost:18088/admin/market/kashano). Each saved record opens at `/admin/market/kashano/:id`, where `:id` is the provider's lead ID.
 
 Search by neighborhood or lead ID. The list includes both queued summaries and completed listings. Open a listing for the actual contact name, phone numbers, address, description, pricing and property fields supplied by Kashano. A queued summary can have a price and area before contact information arrives. Missing information in a completed response remains unknown. Opening a page reads MongoDB without requesting another listing from the provider.
 
-## Local Owj dashboard
+## Local OwjAmlak stack
 
-For the sibling `../owjamlak` Docker stack, open [Kashano in Analytics](http://analytics.owj.localhost:18088/kashano). Use the same Web superadmin login as the other Analytics tabs. The local integration uses the `analytics` API, `analytics-ui` and `proxy` services.
-
-Run `npm run dev:owj` here to start the local Owj stack and follow Analytics API, dashboard and Web logs in this terminal. If Owj is already up, use `npm run logs:owj`. Press Ctrl+C to stop following logs. The stack stays up. Use `bash ../owjamlak/integration/scripts/dev.sh stop` to stop the stack. Port 4571 belonged to the retired standalone viewer. Close old tabs and use the shared dashboard on port 18088.
+Run `npm run dev:owj` here to start the sibling `../owjamlak` Docker stack and follow Analytics API and Web logs in this terminal. If Owj is already up, use `npm run logs:owj`. Press Ctrl+C to stop following logs. The stack stays up. Use `npm run dev:stop` to stop the stack. The market pages now run in Web on port 18088.
 
 Opening stored listings requires no running collector. To collect new listings with live worker logs, run `npm run dev:kashano` in another terminal. Ctrl+C stops this foreground worker. This command uses your provider quota.
 
 Set `KASHANO_OWJ_COMPOSE=true` in the ignored `kashano/.env` alongside the provider credentials, `KASHANO_PRICE_UNIT=TOMAN` and `KASHANO_ENABLED=true`. Put only `KASHANO_PRIVATE_KEY` in `kashano/.env.private`, shared by the API and worker. Keep both files readable only by the owner. Recreate the API service after first adding the key. Docker supplies the existing Owj Analytics database settings. Keep the two checkout directories adjacent.
 
-From the Analytics repository, `npm run kashano:status` reads that database. `npm run kashano:once -- --pending` requests only due queued details without advancing the list or refreshing completed posters. `npm run start:kashano` starts the long-running worker in the background with the same configuration. To stop it, run the following from the Analytics root.
+From the Analytics repository, `npm run kashano:status` reads that database. Use `npm run kashano:health` for a quick check of the running worker. `npm run kashano:once -- --pending` requests only due queued details without advancing the list or refreshing completed posters. `npm run start:kashano` starts the long-running worker in the background with the same configuration. To stop it, run the following from the Analytics root.
 
 ```sh
 docker compose -p owj-sprint2-integration --env-file ../owjamlak/.env \
@@ -36,28 +40,38 @@ docker compose -p owj-sprint2-integration --env-file ../owjamlak/.env \
 
 ## Configure the API and worker
 
-Use the main Analytics MongoDB replica set for both processes. Set `MONGODB_URI` and `MONGODB_DB_NAME` to the same deployment and database. The worker needs permission to create collections and indexes and perform transactions. The API needs to read the Kashano collections and insert access records.
+Use the main Analytics MongoDB replica set for both processes. Set `MONGODB_URI` and `MONGODB_DB_NAME` to the same deployment and database. The worker needs permission to create collections and indexes and perform transactions. The API needs to read the Kashano collections, insert access records and update the token collection.
 
 | Setting | Where to configure it | Purpose |
 | --- | --- | --- |
 | `KASHANO_PRIVATE_KEY` | API and worker | The same 32-byte key encoded as 64 hex characters. Preserve the existing key for previously captured records. |
 | `KASHANO_PRIVATE_DB` | API and worker | Leave blank for the primary Analytics database. For an existing separate private database, set its exact name in both processes. It must belong to the same MongoDB deployment. |
 | `KASHANO_PRIVATE_RETENTION_DAYS` | Worker | Omit or set to `0` to keep the latest summaries and details without expiry. Set a positive number of days to enable expiry. Access logs have their own retention. |
-| `KASHANO_AUTH_TOKEN`, `KASHANO_DEV_ID` | Worker only | Paired provider credentials. Keep them out of the browser and the API process. |
+| `KASHANO_DEV_ID` | Worker only | Device ID paired with the authorized session. |
+| `KASHANO_AUTH_TOKEN` | Worker only | Optional initial token. Once a superadmin sets or revokes the token, the database setting takes precedence even across restarts. |
 | `KASHANO_ENABLED` | Worker only | Set to `true` for live ingestion. |
 
 Generate a key with `openssl rand -hex 32` only for a new archive. Store the key separately from database backups. Changing the database name or key does not migrate encrypted records. Preserve both when upgrading. Never put secrets in Vite variables, images or the repository.
 
 For production, configure [the API environment](../deploy/env.production.api.example) and [the worker environment](../deploy/env.production.kashano.example) through protected server files or a secret manager. Refresh both services after changing configuration. See [the deployment guide](../DEPLOYMENT.md#kashano).
 
+## Replace a Kashano session
+
+Open [تنظیمات ← کیفیت داده](http://owj.localhost:18088/admin#market-quality) as a superadmin and choose **سیم‌کارت و توکن**. Enter a replacement token authorized for the worker’s device. The form accepts the token with or without the `Bearer` prefix. A new token stays pending until the worker checks it. An HTTP 401 or 403 from any operation marks it rejected. An expiry date is a hint from the token when available. Open **گزارش دریافت** for the most recent crawl outcomes.
+
+The worker checks the stored revision before every request. It can resume an authentication-blocked feed within 30 seconds. A provider quota delay or an active lease still applies. Session replacement during a cycle triggers a fresh subscription check. The dashboard never displays the saved token.
+
+Revocation deletes the encrypted token and disables local use of the environment credential. Replace the token in settings to resume. To invalidate the session at Kashano itself, use the provider’s account controls. Use the same private database and key on both processes. Dashboard-issued tokens are encrypted in `kashano_private_tokens` in the main database, or `tokens` in a separate private database.
+
 ## 1. Check without contacting Kashano
 
 ```sh
 npm run test:kashano
+node --import ./test/offline.mjs --test test/kashanoStatus.test.js
 npm run test:kashano:mongo
 ```
 
-The second command starts an isolated temporary replica set on loopback. It requires a local `mongod` binary in PATH, the Mongo binary cache, or `MONGOD_BINARY`. It ignores your configured database and simulates provider responses.
+The last command starts an isolated temporary replica set on loopback. It requires a local `mongod` binary in PATH, the Mongo binary cache, or `MONGOD_BINARY`. It ignores your configured database and simulates provider responses.
 
 ## 2. Verify two live listings without writing
 
@@ -87,7 +101,7 @@ The worker accepts paired credentials from the ignored `kashano/.env` during dev
 npm run kashano:preview
 ```
 
-This explicitly contacts Kashano using the configured subscription. It checks subscription status, retrieves the area directory, checks the first filtered page and requests up to two matching details. This can consume quota. No database or live catalog is touched.
+This explicitly contacts Kashano using the configured subscription. It checks subscription status, retrieves the area directory, checks the first filtered page and requests up to two matching details. This can consume quota. A preview with MongoDB configured reads the stored credential setting and honors revocations without writing any records. A standalone preview without Compose or MongoDB uses the credentials supplied in its own environment.
 
 The confirmed Kashano input unit is **Toman**. Preview and ingestion both default to `TOMAN`. Compare the displayed area, category, price, deposit and rent against your account. For `MORTGAGE_RENT`, a positive deposit and zero rent indicate a full mortgage. Missing rent stays unknown.
 
@@ -134,11 +148,11 @@ On first activation the worker brings old saved and unsupported jobs from the cu
 npm run start:kashano
 ```
 
-For a foreground worker outside Compose, check `curl http://127.0.0.1:4570/health` and `curl http://127.0.0.1:4570/ready` from the worker host. Readiness requires a completed cycle. Stop a foreground worker with Ctrl+C. In Compose the health check runs inside the container. The next poll and retry dates survive restarts. A hard crash can leave a lease for up to 120 seconds. Check that the checkpoint resumes, unchanged ads keep their first-seen date and prices create history only on change.
+Run `npm run kashano:health` in a second terminal. The probe checks the local process, database, shared lease and age of the latest successful list poll. For a foreground worker outside Compose, check `curl http://127.0.0.1:4570/health` and `curl http://127.0.0.1:4570/ready` from the worker host. Readiness requires a completed cycle. Stop a foreground worker with Ctrl+C. In Compose the health check runs inside the container. The next poll and retry dates survive restarts. A hard crash can leave a lease for up to 120 seconds. Check that the checkpoint resumes, unchanged ads keep their first-seen date and prices create history only on change.
 
 ## Operation
 
-- Use the `kashano` Compose profile to run the worker independently of the API, Divar crawler and scorer. See [deployment instructions](../DEPLOYMENT.md#kashano) for startup and verification.
+- Use the `kashano` Compose profile to run the worker independently of the API, Divar crawler and scorer. See [deployment instructions](../DEPLOYMENT.md#kashano) for startup and [release checks](../docs/platform/KASHANO_RELEASE.md) for health thresholds, staged verification and recovery.
 - One active lease protects the feed across replicas. Extra processes provide standby capacity. Increase page/detail budgets only after measuring quota, queue age, RAM, database latency and Web latency. Every attempt is paced. Default limits are 20 requests/minute, 3 pages of 50, up to 40 details per cycle and a 60-second pause after completion. These are configuration defaults, not verified provider limits.
 - Each cycle checks the newest page and resumes a rolling offset scan with overlap. A failed page keeps its checkpoint. Heavy feed movement can still create gaps with offset pagination. Full scans repeat. Discovery slows when the backlog reaches its configured threshold. Ads unseen in the list for seven days can be marked `not-seen` on a scheduled check. No automatic sale or permanent removal inference is made.
 - On 401/403 or unknown/inactive filing status, check authorization and renew the subscription or credentials. Restart with updated secrets. Respect the stored 30-minute pause and any server cooldown. Check `kashano_jobs.failure` for repeated detail errors. Exhausted jobs wait for a changed feed revision. A widespread failure or empty feed calls for inspecting the contract and suspending ingestion.

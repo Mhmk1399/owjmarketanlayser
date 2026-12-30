@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { detailCoverage } from "../kashano/coverage.js";
+import { cleanListings } from "../src/scoring/cleanListings.js";
 import { settings } from "../kashano/config.js";
 import { createClient, diagnostics, FeedError } from "../kashano/client.js";
 import { defaultAreas, feedReferer, inFeed, mapAreas } from "../kashano/feed.js";
@@ -38,6 +40,28 @@ test("Kashano yields the strict listing and history shape with no private fields
   await new Listing(listing).validate();
   await new ListingObservation({ snapshot: listing, token: listing.token, runId: "run", observedAt: now,
     eventType: "created", contentFingerprint: listing.contentFingerprint }).validate();
+});
+
+test("approved area maps use an approximate point and invalidate transit when the location changes", async () => {
+  const raw = { ...fixture, address: { ...fixture.address, areaID: 413, latitude: 35.718612, longitude: 51.493161 } };
+  const listing = mapDetail(job, raw, null, config, now);
+  assert.equal(listing.coordinates.latitude, 35.719);
+  assert.equal(listing.coordinates.longitude, 51.493);
+  assert.equal(listing.coordinates.accuracy, "approximate");
+  assert.doesNotMatch(JSON.stringify(listing), /private-|0912|35\.718612|51\.493161/);
+  await new Listing(listing).validate();
+  listing.nearbyPlaces = [{ title: "ونک" }];
+  assert.deepEqual(mapDetail(job, raw, listing, config, now).nearbyPlaces, listing.nearbyPlaces);
+  raw.address.latitude = "۳۵٫۷۱۹۸";
+  const moved = mapDetail(job, raw, listing, config, now);
+  assert.equal(moved.coordinates.latitude, 35.72);
+  assert.deepEqual(moved.nearbyPlaces, []);
+  for (const invalid of [null, 0, " ", 95, false]) {
+    raw.address.latitude = invalid;
+    const invalidated = mapDetail(job, raw, listing, config, now);
+    assert.equal(invalidated.coordinates.latitude, null);
+    assert.equal(invalidated.coordinates.longitude, null);
+  }
 });
 
 test("no defaults for missing types, no identity changes, preserves zero and sparse refresh", () => {
@@ -264,4 +288,15 @@ test("area IDs include selected children and advance sales stay distinct in mapp
     { lead: { dType: "MORTGAGE_RENT" } }, { lead: { dType: "ADVANCE_SALE", state: "LEAD_STATE_ARCHIVED" } }]) {
     assert.equal(inFeed({ ...raw, ...patch }, defaultAreas), false);
   }
+});
+
+
+test("approved Kashano listings can enter the price model without a Divar URL or a contact", () => {
+  const listing = mapDetail(job, { ...fixture, address: { ...fixture.address, areaID: 413 } }, null, config, now);
+  assert.equal(listing.quality.outcome, "scoring-ready");
+  const cleaned = cleanListings([listing]);
+  assert.equal(cleaned.records[0].token, "kashano_abc");
+  assert.doesNotMatch(JSON.stringify(cleaned.records), /divar|private-|09120000000/);
+  assert.equal(detailCoverage({ lead: { contact: { tel2: "۰۹۱۲ ۰۰۰ ۰۰۰۰" } } }).contactNumber, true);
+  assert.equal(detailCoverage({ lead: { contact: { tel1: "—", tel2: "00000000" } } }).contactNumber, false);
 });

@@ -1,5 +1,12 @@
 // The list uses these flags for missing-field filters. The detail endpoint
 // reads the original encrypted values for the individual poster.
+function usableNumber(value) {
+  if (typeof value !== "string" && typeof value !== "number") return false;
+  const normalized = String(value).trim().replace(/[۰-۹]/g, digit => "۰۱۲۳۴۵۶۷۸۹".indexOf(digit))
+    .replace(/[٠-٩]/g, digit => "٠١٢٣٤٥٦٧٨٩".indexOf(digit)).replace(/[() -]/g, "");
+  return /^\+?\d{7,15}$/.test(normalized) && /[1-9]/.test(normalized);
+}
+
 export function detailCoverage(detail) {
   const has = value => Array.isArray(value) ? value.some(has)
     : typeof value === "string" ? Boolean(value.trim()) : value != null;
@@ -7,7 +14,7 @@ export function detailCoverage(detail) {
   const address = detail.address ?? {};
   return {
     contactName: has(contact?.name),
-    contactNumber: has(contact?.tel1) || has(contact?.tel2),
+    contactNumber: [contact, detail.contact].some(person => usableNumber(person?.tel1) || usableNumber(person?.tel2)),
     visitNumber: has(contact?.visitTel),
     address: has(address.aPrivate),
     plaque: has(address.plaq),

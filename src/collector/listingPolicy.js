@@ -13,7 +13,10 @@ export function inApartmentSaleSearch(listing) {
 
 export function classifyListingQuality(listing) {
   const reasons = [];
-  if (listing?.source?.provider === "kashano") reasons.push("kashano-pending-review");
+  if (listing?.source?.provider === "kashano" &&
+      (!Number.isFinite(listing.coordinates?.latitude) || !Number.isFinite(listing.coordinates?.longitude))) {
+    reasons.push("missing-coordinates");
+  }
   if (listing?.subcategory !== "buy-residential-apartment") reasons.push("subcategory-out-of-scope");
   if (!Number.isFinite(listing?.property?.area) || listing.property.area <= 0) reasons.push("missing-or-invalid-area");
   if (!Number.isFinite(listing?.pricing?.price) || listing.pricing.price <= 0) reasons.push("missing-or-invalid-price");

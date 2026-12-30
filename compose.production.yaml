@@ -30,9 +30,13 @@ services:
         required: true
       - path: .env.production.api
         required: true
+      - path: .env.production.divar
+        required: false
     environment:
       <<: *common-environment
       ANALYTICS_PROCESS_ROLE: api
+      ANALYTICS_API_ONLY: "true"
+      ANALYTICS_WEB_IDENTITY_ENABLED: "false"
       ANALYTICS_HOST: 0.0.0.0
       ANALYTICS_PORT: "4567"
       ANALYTICS_AUTO_CRAWL: "false"
@@ -58,6 +62,11 @@ services:
     <<: *analytics-common
     container_name: owj-analytics-crawler
     command: ["npm", "run", "start:crawler"]
+    env_file:
+      - path: .env.production.shared
+        required: true
+      - path: .env.production.divar
+        required: false
     environment:
       <<: *common-environment
       ANALYTICS_PROCESS_ROLE: crawler
@@ -91,6 +100,7 @@ services:
         required: false
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=224
     networks: [analytics-internal]
     cpus: 0.5
     mem_limit: 384m
@@ -102,11 +112,11 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.KASHANO_HEALTH_PORT || 4570)+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "kashano/health.js"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 60s
+      start_period: 150s
 
   analytics-scorer:
     <<: *analytics-common

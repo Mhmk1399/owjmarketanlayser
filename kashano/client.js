@@ -22,7 +22,7 @@ export function diagnostics(error) {
   if (!(error instanceof FeedError)) return {};
   const { httpStatus, operation } = error;
   const hint = httpStatus === 401
-    ? "Kashano rejected the session. Renew the authorized session and check the paired device ID in kashano/.env."
+    ? "Kashano rejected the session. Replace the token in Data Quality and check the worker's paired device ID."
     : httpStatus === 403
       ? "Kashano refused this request. Check account, device and filing access with the provider."
       : undefined;
@@ -52,6 +52,7 @@ async function json(response) {
 // Serial requests only. Every attempt, including a retry, consumes a slot.
 export function createClient(config, { fetchImpl = fetch, signal, wait = sleep, reserve } = {}) {
   let next = 0;
+  let checkedRevision;
   const interval = Math.ceil(60000 / config.requestsPerMinute);
   const pause = ms => wait(ms, undefined, { signal });
   return async (path, params = {}) => {
@@ -66,6 +67,14 @@ export function createClient(config, { fetchImpl = fetch, signal, wait = sleep, 
       const map = path === "/map/areas";
       const query = map ? params : detail ? { ...params, rndd: now } : { ...params, rnd: now, rndd: now };
       url.search = new URLSearchParams(query).toString().replaceAll("%2C", ",");
+      // Check after waiting for the rate-limit slot, including on retries.
+      // A replacement session needs a subscription check before fetching data.
+      const session = config.tokenStore ? await config.tokenStore.current() : config;
+      const subscription = path === "/users/me/services/filing/last";
+      if (config.tokenStore && !subscription && checkedRevision !== session.revision) {
+        throw new FeedError("token-changed", 1000);
+      }
+      signal?.throwIfAborted();
       const timeout = AbortSignal.timeout(config.timeoutMs);
       try {
         const response = await fetchImpl(url, {
@@ -73,14 +82,24 @@ export function createClient(config, { fetchImpl = fetch, signal, wait = sleep, 
           headers: {
             ...sessionHeaders,
             "cache-control": "no-cache", pragma: "no-cache",
-            authorization: "Bearer " + config.token, devid: config.device,
+            authorization: "Bearer " + session.token, devid: config.device,
             referer: map || path === "/leads" ? feedReferer : "https://www.kashano.ir/leads/?kashano=1",
           },
         });
-        if (response.ok) return await json(response);
+        if (response.ok) {
+          const value = await json(response);
+          if (subscription && config.tokenStore) {
+            await config.tokenStore.report(session.revision, response.status);
+            checkedRevision = session.revision;
+          }
+          return value;
+        }
         await response.body?.cancel().catch(() => {});
         const status = response.status;
-        if (status === 401 || status === 403) throw new FeedError("access-denied", 1800000, status);
+        if (status === 401 || status === 403) {
+          await config.tokenStore?.report(session.revision, status);
+          throw new FeedError("access-denied", 1800000, status);
+        }
         if (status === 429 || (status === 503 && response.headers.has("retry-after"))) {
           throw new FeedError("cooldown", retryDelay(response.headers.get("retry-after")), status);
         }

@@ -337,6 +337,21 @@ export function validatePublicMarketListing(listing) {
   return listing;
 }
 
+export function listingExtraction(listing, source) {
+  const coverageFields = ["description", "property.area", "property.constructionYear", "property.rooms",
+    "pricing.price", "coordinates.latitude", "coordinates.longitude", "images"];
+  const present = coverageFields.filter((path) => {
+    const value = path.split(".").reduce((item, key) => item?.[key], listing);
+    return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined;
+  });
+  return {
+    source,
+    presentFields: present,
+    missingFields: coverageFields.filter((field) => !present.includes(field)),
+    coveragePercent: Math.round((present.length / coverageFields.length) * 100),
+  };
+}
+
 export function toPublicMarketListing(
   normalized,
   existing = null,
@@ -483,18 +498,7 @@ export function toPublicMarketListing(
   const classification = classifyListingQuality(listing);
   listing.quality.outcome = classification.outcome;
   listing.quality.outcomeReasons = classification.reasons;
-  const coverageFields = ["description", "property.area", "property.constructionYear", "property.rooms",
-    "pricing.price", "coordinates.latitude", "coordinates.longitude", "images"];
-  const present = coverageFields.filter((path) => {
-    const value = path.split(".").reduce((item, key) => item?.[key], listing);
-    return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined;
-  });
-  listing.extraction = {
-    source: normalized.extractionSource ?? normalized.coordinates?.source ?? null,
-    presentFields: present,
-    missingFields: coverageFields.filter((field) => !present.includes(field)),
-    coveragePercent: Math.round((present.length / coverageFields.length) * 100),
-  };
+  listing.extraction = listingExtraction(listing, normalized.extractionSource ?? normalized.coordinates?.source ?? null);
   listing.contentFingerprint = fingerprintFor(listing);
   listing.lifecycle.lastContentChangedAt = !existing?.contentFingerprint
     ? null

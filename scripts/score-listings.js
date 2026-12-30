@@ -3,6 +3,7 @@ import { createWriteStream } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { refreshMongoSnapshot } from "../src/scoring/scoringWorker.js";
 import { runScoringPipeline } from "../src/scoring/pipeline.js";
 import mongoose from "mongoose";
 import { config } from "../src/config.js";
@@ -21,8 +22,12 @@ function log(event) {
 }
 
 try {
-  if (config.mongoUri) await mongoose.connect(config.mongoUri, { dbName: config.mongoDbName });
-  const result = await runScoringPipeline({}, {
+  const paths = {};
+  if (config.mongoUri) {
+    paths.input = path.join(config.paths.data, "market-scoring-input.json");
+    await refreshMongoSnapshot(paths.input);
+  }
+  const result = await runScoringPipeline({ paths }, {
     onEvent: log,
     onPersist: config.mongoUri ? (documents) => persistScoringGeneration(documents) : undefined,
     onComplete: ({ report, topListings }) => log({

@@ -4,6 +4,7 @@ import { listingSchema } from "./listing.js";
 const { Schema } = mongoose;
 const snapshotSchema = listingSchema.clone();
 snapshotSchema.clearIndexes();
+snapshotSchema.remove(["contactPhone", "contactFetchedAt", "contactRetryAt", "contactLeaseId"]);
 snapshotSchema.set("_id", false);
 
 const listingObservationSchema = new Schema({

@@ -1,9 +1,10 @@
+import { normalizeRules, scenarioFacts } from "./scenarioFields.js";
 import { randomUUID } from "node:crypto";
 import { buildScoringWorkshop } from "../api/scoringViews.js";
 import {
   calculateScenario,
   DEFAULT_SCORING_CONFIG,
-} from "../../dashboard/src/scoringWorkshopModel.js";
+} from "./scoringWorkshopModel.js";
 
 const NUMERIC_KEYS = Object.keys(DEFAULT_SCORING_CONFIG)
   .filter((key) => key !== "neighborhoodScores");
@@ -25,7 +26,7 @@ export function normalizeScenarioConfig(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw invalidScenario("invalid-scenario-config", "Scenario config must be an object");
   }
-  const config = {};
+  const config = { rules: normalizeRules(input.rules) };
   for (const key of NUMERIC_KEYS) {
     config[key] = finiteInRange(Object.hasOwn(input, key) ? input[key] : DEFAULT_SCORING_CONFIG[key]);
   }
@@ -66,8 +67,14 @@ export function scenarioDocument(input, scoringVersion, existing = null, now = n
   };
 }
 
-export function calculateSavedScenario(scoredDocument, scenario) {
-  const calculated = calculateScenario(buildScoringWorkshop(scoredDocument).listings, scenario.config);
+export function calculateSavedScenario(scoredDocument, scenario, workshop) {
+  let listings = workshop?.listings;
+  if (!listings) {
+    const source = new Map(scoredDocument.listings.map(row => [row?.token, row]));
+    listings = buildScoringWorkshop(scoredDocument).listings.map(item =>
+      ({ ...item, facts: scenarioFacts(source.get(item.token), item) }));
+  }
+  const calculated = calculateScenario(listings, scenario.config);
   return {
     scenarioId: scenario.scenarioId,
     name: scenario.name,
@@ -77,6 +84,7 @@ export function calculateSavedScenario(scoredDocument, scenario) {
     updatedAt: scenario.updatedAt,
     summary: calculated.summary,
     histogram: calculated.histogram,
+    neighborhoods: calculated.neighborhoods,
     rows: calculated.rows,
   };
 }

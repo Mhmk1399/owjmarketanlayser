@@ -171,11 +171,11 @@ export class Worker {
         }
         const result = listing && await store.upsertListing(listing, this.owner, { existing, session });
         await jobs.updateOne({ _id: job._id }, { $set: {
-          coverage: detailCoverage(detail), ...(records && { privateCapturedAt: now }),
+          coverage: detailCoverage(detail), ...(records && { privateCapturedAt: now, scoringPreparedAt: now }),
           ...(listing && { saved: true }), pending: false, attempts: 0, failure, fetchedAt: now,
           due: new Date(Math.min(+now + this.config.refreshMs, +job.seenAt + staleMs)),
         } }, { session });
-        await this.checkpoint({ lastWriteAt: now }, session);
+        await this.checkpoint({ lastWriteAt: now, ...(result?.changed && { lastScoringChangeAt: now }) }, session);
         return { changed: result?.changed, failure };
       });
       if (outcome.stale) this.stats.stale++;
@@ -271,7 +271,7 @@ export class Worker {
     const acquired = await state.findOneAndUpdate({
       _id: "feed", leaseUntil: { $lte: startedAt }, nextPoll: { $lte: startedAt },
       currency: { $in: [null, config.currency] },
-    }, { $set: { owner, leaseUntil: later(leaseMs), status: "running", startedAt, currency: config.currency } },
+    }, { $set: { owner, leaseUntil: later(leaseMs), status: "running", startedAt, heartbeat: startedAt, currency: config.currency } },
     { returnDocument: "after", includeResultMetadata: false });
     if (!acquired) {
       const feed = await state.findOne({ _id: "feed" });

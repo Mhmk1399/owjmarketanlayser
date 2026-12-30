@@ -26,8 +26,8 @@ const crawler = new PublicCrawler({ config, store, analytics, logger, liveScorin
 const control = createCrawlerControlServer({ crawler, token: config.crawlerControl.token, logger });
 let crawlTimer = null;
 let stopping = false;
-const contactWorker = new ContactEnrichmentWorker({ store, logger });
-if (process.env.ANDROID_COLLECTOR_ENABLED !== "true") contactWorker.start();
+const contactWorker = new ContactEnrichmentWorker({ store, logger, tokenKey: config.divar.tokenKey });
+if (process.env.ANDROID_COLLECTOR_ENABLED !== "true" && config.divar.tokenKey) contactWorker.start();
 async function scheduleCrawls() {
   if (!config.autoCrawl || stopping) return;
   const result = crawler.start();
@@ -58,7 +58,7 @@ async function shutdown(signal) {
   logger.warn("service.shutdown", "Crawler shutdown requested", { signal });
   await crawler.stop().catch((error) => logger.error("service.shutdown.crawler", "Crawler shutdown failed", { error: error.message }));
   monitor.stop();
-  contactWorker.stop();
+  await contactWorker.stop();
   await new Promise((resolve) => control.close(resolve));
   await store.close();
   await logger.flush();

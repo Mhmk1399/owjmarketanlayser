@@ -1,5 +1,7 @@
 # Ouj Melk Market Analytics
 
+The [OwjAmlak market API guide](docs/platform/ANALYTICS_MARKET_API_V1.md) covers the UI migration, private routes and local acceptance checks. Run `npm run test:market-api` for the focused offline suite. The dashboard now runs inside OwjAmlak.
+
 Collection/history phase 1 now uses MongoDB-backed resumable neighborhood jobs,
 separate discovery/detail/refresh priorities, and advertisement activity history.
 See [COLLECTION_HISTORY.md](COLLECTION_HISTORY.md) for migration, API contracts,
@@ -7,7 +9,7 @@ resource limits, verification and rollback. Run `npm run migrate:crawl-jobs --
 --apply` before starting the updated services with MongoDB. JSON-only operation
 retains the legacy scheduler.
 
-Public-only, live/incremental market analytics for the Owj crawler repository.
+This service ingests public Divar listings and authorized Kashano records for OwjAmlak.
 
 This service currently:
 
@@ -25,7 +27,7 @@ This service currently:
 
 The approved crawl scope contains 168 unique official Divar places (171 municipal-district associations) from districts 3, 4, 6, 7, 8, 12, 13, 14, and 15. Duplicate source rows are deliberately collapsed by official place ID.
 
-The crawler uses public listing data. The dashboard can optionally connect a user's Divar account through Kenar and link back to the original listing for contact options. See [Divar connection setup](docs/platform/DIVAR_CONNECTION.md).
+Superadmins can review [تنظیمات ← کیفیت داده](http://owj.localhost:18088/admin#market-quality), replace the Kashano session and sign in to agency SIMs manually each day. Run `npm run logs:market` to follow the API, both crawlers and scoring worker in the local Docker stack. The Divar worker fills saved phone numbers for scored listings using at most nine lookups per SIM per Tehran day. See [Divar SIM pool setup](docs/platform/DIVAR_CONNECTION.md).
 
 ## Offline scoring pipeline
 
@@ -79,23 +81,14 @@ guardrail instead of attempting the HTML fallback.
 
 ## Start
 
-From the repository root:
+Run from the Analytics root with the matching OwjAmlak checkout in the sibling directory.
 
 ```bash
-npm run build:analytics-dashboard
-npm run start:analytics
+npm run dev:stop
+npm run dev:owj
 ```
 
-Open `http://127.0.0.1:4567/` for the React operations dashboard. It refreshes
-every 30 seconds and exposes the exact combined payload in a collapsible JSON
-viewer. The score-detail table exposes every recommended ad's value, quality,
-risk and confidence factors, their weighted contributions, benchmark price gaps, and supporting
-sample counts. Select an ad to open `/listing/:token`, which explains its price
-benchmarks, formula, confidence, cleaning history, property inputs, and nearby
-comparables. Open `/score-analytics` for validation, distributions, score bands,
-cleaning losses, coordinate quality, and neighborhood sample behavior. For
-dashboard-only development, keep the analytics service running and
-use `npm run dev:analytics-dashboard`; Vite proxies JSON requests to port 4567.
+Open [استخر آگهی](http://owj.localhost:18088/admin#market-intelligence) in OwjAmlak. The **آگهی و فایل املاک** group also contains the personal binder, active and published files, scenario editor and district map according to role. Run `npm run check:market:docker` in a second terminal. The shared stack uses the configured local database and workers. Ctrl+C detaches the logs. Run `npm run dev:stop` to stop the stack.
 
 Copy `.env.example` to `.env` inside this directory to override defaults. The reliability profile enables automatic crawling: one run starts when the server becomes ready, and the next run is scheduled six hours after the previous run finishes (`ANALYTICS_CRAWL_INTERVAL_MS=21600000`). The collector starts from a 15-listing-per-area budget, then redistributes that fixed budget toward stale, weak, or underrepresented neighborhoods. Set `ANALYTICS_MAX_AREAS=3` for a quick development crawl; rotating offsets prevent every limited run from selecting the same alphabetical areas. `ANALYTICS_MAX_LISTINGS=10000` and the request budgets are run-wide safety ceilings. A manual crawl can still be triggered with `POST /crawl` when no crawl or platform cooldown is active.
 
@@ -106,7 +99,9 @@ the detail API and a `crawlPartition` object containing the requested category
 and area. This makes category mismatches, duplicate listings, and sparse areas
 auditable instead of silently mixing their data.
 
-## JSON endpoints
+## Legacy JSON endpoints
+
+Current installations use the [private market API](docs/platform/ANALYTICS_MARKET_API_V1.md). Historical paths below describe the legacy handlers. The default API-only server exposes health, readiness, the authenticated collector and internal service routes.
 
 | Method | Route | Description |
 | --- | --- | --- |

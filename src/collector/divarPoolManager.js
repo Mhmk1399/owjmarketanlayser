@@ -1,220 +1,184 @@
-import { Agent } from "undici";
-import { DivarAccount } from "../models/divarAccount.js";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { DivarAccount, DIVAR_DAILY_LIMIT } from "../models/divarAccount.js";
 import { beginDivarLogin, finishDivarLogin, fetchDivarContact } from "./divarPrivateContact.js";
 
-function createBoundFetcher(ipAddress) {
-  if (!ipAddress) return fetch;
-  const dispatcher = new Agent({ connect: { localAddress: ipAddress } });
-  return (url, options = {}) => fetch(url, { ...options, dispatcher });
+const timeZone = "Asia/Tehran";
+const day = new Intl.DateTimeFormat("en-CA", { dateStyle: "short", timeZone });
+const maxTimeMS = 5000;
+const fields = "phone status quotaDay dailyLookups totalLookups lastUsedAt lastVerifiedAt cooldownUntil pendingAuth.expiresAt -_id";
+const phonePattern = /^09\d{9}$/;
+const fixedLimit = DIVAR_DAILY_LIMIT;
+
+export const tehranDay = date => day.format(date);
+export function normalizeDigits(value) {
+  return typeof value === "string" ? value.trim()
+    .replace(/[۰-۹]/g, digit => "۰۱۲۳۴۵۶۷۸۹".indexOf(digit))
+    .replace(/[٠-٩]/g, digit => "٠١٢٣٤٥٦٧٨٩".indexOf(digit)) : "";
 }
 
-export function normalizeDigits(str) {
-  if (!str) return '';
-  return str.toString()
-    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+function storageKey(input) {
+  const key = Buffer.from(input || "", "base64");
+  if (key.length !== 32 || key.toString("base64") !== input) throw new Error("DIVAR_POOL_NOT_CONFIGURED");
+  return key;
 }
 
-/**
- * Extract 4 to 8 digit OTP code from Divar SMS text
- */
-export function extractDivarOtp(text) {
-  if (!text) return null;
-  const normalizedText = normalizeDigits(text);
-  const patterns = [
-    /(?:کد|code|ورود|تایید|دیوار)[\s:،\n]*([0-9]{4,8})/i,
-    /([0-9]{4,8})[\s:،\n]*(?:کد|code|ورود|تایید|دیوار)/i,
-    /\b([0-9]{6})\b/ // fallback: any 6-digit number
-  ];
-  for (const pattern of patterns) {
-    const match = normalizedText.match(pattern);
-    if (match && match[1]) {
-      return match[1];
-    }
-  }
-  return null;
+function seal(token, key, phone) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from("divar-pool/" + phone));
+  const bytes = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), bytes]).toString("base64");
 }
 
-/**
- * Initiates Divar login for a SIM. Triggered via Admin Dashboard.
- */
-export async function initiateAccountOnboarding(phone, assignedIp = null) {
-  const cleanPhone = normalizeDigits(phone).trim();
-  if (!/^09\d{9}$/.test(cleanPhone)) {
-    throw new Error("INVALID_PHONE");
-  }
-
-  const fetcher = createBoundFetcher(assignedIp);
-  console.log(`[DivarPool] Initiating login with Divar for ${cleanPhone}...`);
-
-  // Calls open-initiate-page Page 0 and Page 1
-  const session = await beginDivarLogin(cleanPhone, fetcher);
-
-  const pendingAuth = {
-    did: session.did,
-    cdid: session.cdid,
-    preAuthSessionId: session.preAuthSessionId,
-    deviceId: session.deviceId,
-    expiresAt: new Date(Date.now() + 5 * 60 * 1000), // 5 min expiry
-  };
-
-  await DivarAccount.findOneAndUpdate(
-    { phone: cleanPhone },
-    {
-      phone: cleanPhone,
-      assignedIp: assignedIp || null,
-      status: "pending_verification",
-      pendingAuth,
-      updatedAt: new Date(),
-    },
-    { upsert: true, new: true }
-  );
-
-  console.log(`[DivarPool] OTP request sent for ${cleanPhone}. Waiting for SMS...`);
-  return { success: true, message: "OTP sent. Waiting for SMS forwarder webhook." };
-}
-
-/**
- * Called by SMS Forwarder Webhook or manual code submission
- */
-export async function processIncomingSms(payload = {}) {
-  const sender = payload.from || payload.sender || payload.source || '';
-  const text = payload.text || payload.content || payload.msg || payload.message || payload.body || '';
-  const recipientSim = payload.sim || payload.recipient || payload.slot || null;
-
-  console.log(`[SMS-Webhook] Inbound SMS from "${sender}": "${text.replace(/\n/g, ' ')}"`);
-
-  const otp = extractDivarOtp(text);
-  if (!otp) {
-    console.log('[SMS-Webhook] No Divar OTP found in text. Ignoring.');
-    return { success: false, reason: 'NO_OTP_FOUND' };
-  }
-
-  console.log(`[SMS-Webhook] Extracted Divar OTP: ${otp}`);
-
-  // Find account waiting for verification
-  let query = { status: 'pending_verification' };
-  if (recipientSim && recipientSim.startsWith('09')) {
-    query.phone = recipientSim;
-  }
-
-  const account = await DivarAccount.findOne(query).sort({ updatedAt: -1 });
-  if (!account || !account.pendingAuth) {
-    console.warn('[SMS-Webhook] Received OTP, but no account is in pending_verification status.');
-    return { success: false, reason: 'NO_PENDING_ACCOUNT' };
-  }
-
-  console.log(`[SMS-Webhook] Consuming OTP for ${account.phone}...`);
-
+function open(account, key) {
   try {
-    const fetcher = createBoundFetcher(account.assignedIp);
-    const sessionData = {
-      did: account.pendingAuth.did,
-      cdid: account.pendingAuth.cdid,
-      preAuthSessionId: account.pendingAuth.preAuthSessionId,
-      deviceId: account.pendingAuth.deviceId,
+    const bytes = Buffer.from(account.token, "base64");
+    const cipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+    cipher.setAAD(Buffer.from("divar-pool/" + account.phone));
+    cipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString("utf8");
+  } catch {
+    throw new Error("DIVAR_TOKEN_INVALID");
+  }
+}
+
+function usedToday(row, now) {
+  const usedOn = row.quotaDay || (row.lastUsedAt && tehranDay(row.lastUsedAt));
+  return usedOn === tehranDay(now) ? row.dailyLookups ?? 0 : 0;
+}
+
+export async function accountOverview(now = new Date()) {
+  const rows = await DivarAccount.find({ status: { $ne: "removed" } })
+    .select(fields).sort({ createdAt: -1 }).lean();
+  const accounts = rows.map(row => {
+    const dailyLookups = usedToday(row, now);
+    let status = row.status;
+    if (row.cooldownUntil > now) status = "quarantined";
+    else if (dailyLookups >= fixedLimit) status = "exhausted";
+    else if (row.status === "pending_verification" && !(row.pendingAuth?.expiresAt > now)) status = "expired";
+    else if (["active", "exhausted", "quarantined"].includes(row.status) &&
+      (row.status !== "active" || row.quotaDay !== tehranDay(now))) status = "expired";
+    return {
+      phone: row.phone, status, dailyLookups, dailyLimit: fixedLimit, totalLookups: row.totalLookups || 0,
+      lastUsedAt: row.lastUsedAt || null, lastVerifiedAt: row.lastVerifiedAt || null,
     };
-
-    // Call Divar authenticate code consume endpoint
-    const accessToken = await finishDivarLogin(sessionData, otp, fetcher);
-
-    if (accessToken) {
-      account.token = accessToken;
-      account.status = 'active';
-      account.lastVerifiedAt = new Date();
-      account.pendingAuth = undefined;
-      await account.save();
-
-      console.log(`[SMS-Webhook] ✅ Successfully verified and activated account: ${account.phone}`);
-      return { success: true, phone: account.phone };
-    } else {
-      throw new Error('Divar did not return access token');
-    }
-  } catch (err) {
-    console.error(`[SMS-Webhook] Error finishing Divar login for ${account.phone}:`, err.message);
-    return { success: false, error: err.message };
-  }
+  });
+  const active = accounts.filter(row => row.status === "active");
+  return { ok: true, accounts, stats: {
+    total: accounts.length, active: active.length, dailyLimit: fixedLimit,
+    dailyLookups: accounts.reduce((sum, row) => sum + row.dailyLookups, 0),
+    remaining: active.reduce((sum, row) => sum + Math.max(0, fixedLimit - row.dailyLookups), 0),
+  } };
 }
 
-/**
- * Manually verify with OTP code from UI
- */
-export async function manualVerifyOtp(phone, otp) {
-  const cleanPhone = normalizeDigits(phone).trim();
-  const cleanOtp = normalizeDigits(otp).trim();
-
-  const account = await DivarAccount.findOne({ phone: cleanPhone, status: 'pending_verification' });
-  if (!account || !account.pendingAuth) {
-    throw new Error('NO_PENDING_SESSION');
-  }
-
-  const fetcher = createBoundFetcher(account.assignedIp);
-  const sessionData = {
-    did: account.pendingAuth.did,
-    cdid: account.pendingAuth.cdid,
-    preAuthSessionId: account.pendingAuth.preAuthSessionId,
-    deviceId: account.pendingAuth.deviceId,
-  };
-
-  const accessToken = await finishDivarLogin(sessionData, cleanOtp, fetcher);
-  account.token = accessToken;
-  account.status = 'active';
-  account.lastVerifiedAt = new Date();
-  account.pendingAuth = undefined;
-  await account.save();
-
-  return { success: true, phone: account.phone };
-}
-
-/**
- * Selects an available healthy account from the pool.
- */
-export async function acquireHealthyAccount() {
-  const now = new Date();
-  const accounts = await DivarAccount.find({
-    status: "active",
-    token: { $ne: null },
-    $or: [{ cooldownUntil: null }, { cooldownUntil: { $lte: now } }],
-  }).sort({ lastUsedAt: 1 });
-
-  for (const acc of accounts) {
-    if ((acc.dailyLookups || 0) < (acc.dailyLimit || 20)) {
-      return acc;
-    }
-  }
-  return null;
-}
-
-/**
- * Executes a contact lookup through the pool.
- */
-export async function lookupContactWithPool(listingToken) {
-  const account = await acquireHealthyAccount();
-  if (!account) {
-    return { error: "POOL_EXHAUSTED", message: "All accounts have reached their daily limit." };
-  }
-  const fetcher = createBoundFetcher(account.assignedIp);
+export async function initiateAccountOnboarding(phone, { tokenKey, fetchImpl, now = new Date() } = {}) {
+  storageKey(tokenKey);
+  if (!phonePattern.test(phone)) throw new Error("INVALID_PHONE");
+  // Automatic index creation is disabled on production. Establish uniqueness
+  // before requesting an SMS so simultaneous registrations cannot split a budget.
+  await DivarAccount.collection.createIndex({ phone: 1 }, { unique: true });
+  await DivarAccount.collection.createIndex({ purgeAfter: 1 }, { expireAfterSeconds: 0 });
+  const sessionId = randomUUID();
   try {
-    const phone = await fetchDivarContact(listingToken, account.token, fetcher);
-    account.dailyLookups = (account.dailyLookups || 0) + 1;
-    account.totalLookups = (account.totalLookups || 0) + 1;
-    account.lastUsedAt = new Date();
-    if (account.dailyLookups >= (account.dailyLimit || 20)) {
-      const tomorrow = new Date();
-      tomorrow.setUTCHours(24, 0, 0, 0);
-      account.cooldownUntil = tomorrow;
+    await DivarAccount.updateOne({
+      phone, $and: [
+        { $or: [{ loginAfter: null }, { loginAfter: { $lte: now } }] },
+        { $or: [{ cooldownUntil: null }, { cooldownUntil: { $lte: now } }] },
+        { $or: [{ quotaDay: { $ne: tehranDay(now) } }, { dailyLookups: { $lt: fixedLimit } }] },
+      ],
+    }, {
+      $set: { phone, status: "unverified", dailyLimit: fixedLimit, sessionId, loginAfter: new Date(+now + 60_000) },
+      $unset: { token: 1, pendingAuth: 1, purgeAfter: 1 },
+    }, { upsert: true, maxTimeMS });
+  } catch (error) {
+    if (error.code === 11000) throw new Error("DIVAR_POOL_PAUSED");
+    throw error;
+  }
+  const session = await beginDivarLogin(phone, fetchImpl);
+  const saved = await DivarAccount.updateOne({ phone, sessionId, status: "unverified" }, {
+    $set: { status: "pending_verification", pendingAuth: { ...session, expiresAt: new Date(+now + 300_000) } },
+  }, { maxTimeMS });
+  if (!saved.matchedCount) throw new Error("NO_PENDING_SESSION");
+}
+
+export async function manualVerifyOtp(phone, code, { tokenKey, fetchImpl, clock = () => new Date() } = {}) {
+  const key = storageKey(tokenKey);
+  const otp = normalizeDigits(code);
+  if (!phonePattern.test(phone) || !/^\d{4,8}$/.test(otp)) throw new Error("INVALID_LOGIN_INPUT");
+  const account = await DivarAccount.findOne({
+    phone, status: "pending_verification", sessionId: { $type: "string" }, "pendingAuth.expiresAt": { $gt: clock() },
+  }).select("+pendingAuth +sessionId").lean();
+  if (!account) throw new Error("NO_PENDING_SESSION");
+  const token = await finishDivarLogin(account.pendingAuth, otp, fetchImpl);
+  const now = clock();
+  const saved = await DivarAccount.updateOne({
+    phone, sessionId: account.sessionId, status: "pending_verification", "pendingAuth.expiresAt": { $gt: now },
+  }, {
+    $set: {
+      token: seal(token, key, phone), status: "active", lastVerifiedAt: now,
+      quotaDay: tehranDay(now), dailyLookups: usedToday(account, now), dailyLimit: fixedLimit,
+    },
+    $unset: { pendingAuth: 1, cooldownUntil: 1 },
+  }, { maxTimeMS });
+  if (!saved.matchedCount) throw new Error("NO_PENDING_SESSION");
+}
+
+export async function removeAccount(phone) {
+  // Retain the spent quota across removal/re-addition on the same day.
+  return DivarAccount.updateOne({ phone, status: { $ne: "removed" } }, {
+    $set: { status: "removed", purgeAfter: new Date(Date.now() + 86_400_000) },
+    $unset: { token: 1, pendingAuth: 1, sessionId: 1 },
+  }, { maxTimeMS });
+}
+
+function available(now) {
+  return {
+    status: "active", token: { $type: "string" }, quotaDay: tehranDay(now),
+    dailyLookups: { $lt: fixedLimit },
+    $or: [{ cooldownUntil: null }, { cooldownUntil: { $lte: now } }],
+  };
+}
+
+export async function poolAvailable(tokenKey, now = new Date()) {
+  storageKey(tokenKey);
+  return Boolean(await DivarAccount.exists(available(now)).maxTimeMS(maxTimeMS));
+}
+
+// Selection and verification already enforce expiry. Purge old secrets as
+// well, without touching the day's counters or a concurrent new login.
+export async function expirePoolSessions(now = new Date()) {
+  await DivarAccount.updateMany({
+    $or: [
+      { status: "active", quotaDay: { $ne: tehranDay(now) } },
+      { status: "pending_verification", "pendingAuth.expiresAt": { $lte: now } },
+      { status: "pending_verification", sessionId: null },
+    ],
+  }, {
+    $set: { status: "expired" }, $unset: { token: 1, sessionId: 1, pendingAuth: 1 },
+  }, { maxTimeMS });
+}
+
+export async function lookupContactWithPool(listingToken, { tokenKey, fetchImpl, now = new Date() } = {}) {
+  const key = storageKey(tokenKey);
+  // Reserve before any external request. Errors and empty results spend one
+  // lookup. Losing a worker cannot return a possibly spent slot to the pool.
+  const account = await DivarAccount.findOneAndUpdate(available(now), {
+    $inc: { dailyLookups: 1, totalLookups: 1 }, $set: { lastUsedAt: now },
+  }, { sort: { lastUsedAt: 1, _id: 1 }, returnDocument: "after", maxTimeMS })
+    .select("+token +sessionId").lean();
+  if (!account) return { error: "POOL_EXHAUSTED" };
+  try {
+    return { phone: await fetchDivarContact(listingToken, open(account, key), fetchImpl) };
+  } catch (error) {
+    const blocked = ["DIVAR_ACCESS_BLOCKED", "DIVAR_CAPTCHA_REQUIRED"].includes(error.message);
+    if (blocked || error.message === "DIVAR_TOKEN_INVALID") {
+      const changes = blocked
+        ? { cooldownUntil: new Date(+now + 4 * 60 * 60_000), status: "quarantined" }
+        : { status: "expired" };
+      await DivarAccount.updateOne({ _id: account._id, sessionId: account.sessionId }, {
+        $set: changes, $unset: { token: 1 },
+      }, { maxTimeMS });
     }
-    await account.save();
-    return { phone };
-  } catch (err) {
-    if (err.message === "DIVAR_ACCESS_BLOCKED" || err.message === "DIVAR_CAPTCHA_REQUIRED") {
-      account.cooldownUntil = new Date(Date.now() + 4 * 60 * 60 * 1000);
-      account.status = "quarantined";
-      await account.save();
-    } else if (err.message === "DIVAR_TOKEN_INVALID" || err.message === "INVALID_LOGIN_INPUT") {
-      account.status = "expired";
-      await account.save();
-    }
-    throw err;
+    throw error;
   }
 }

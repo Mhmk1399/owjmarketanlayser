@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createAnalyticsServer } from "../src/api/server.js";
 import { AnalyticsIdentityAdapter } from "../src/security/analyticsIdentityAdapter.js";
 import { DivarAccount } from "../src/models/divarAccount.js";
+import { tehranDay } from "../src/collector/divarPoolManager.js";
 
 const origin = "https://analytics.example.test";
 const phone = "09000000001";
@@ -104,7 +105,7 @@ test("Kashano details require a current Web admin session even for a known ID", 
 test("only current Web superadmins can read or remove numbers", async t => {
   const { request, role } = await setup(t);
   const read = t.mock.method(DivarAccount, "find", () => { throw Error("unexpected query"); });
-  const remove = t.mock.method(DivarAccount, "deleteOne", () => { throw Error("unexpected deletion"); });
+  const remove = t.mock.method(DivarAccount, "updateOne", () => { throw Error("unexpected deletion"); });
   assert.equal((await request("GET", { cookie: "", authorization: "Bearer test-operator" })).status, 401);
   role(["analytics:read", "analytics:operate"]);
   assert.equal((await request()).status, 403);
@@ -116,7 +117,7 @@ test("only current Web superadmins can read or remove numbers", async t => {
 
 test("number status returns only dashboard fields and handles an empty collection", async t => {
   const { request, role } = await setup(t);
-  let rows = [{ phone, status: "active", dailyLimit: 12, dailyLookups: 3, totalLookups: 9 }];
+  let rows = [{ phone, status: "active", quotaDay: tehranDay(new Date()), dailyLimit: 12, dailyLookups: 3, totalLookups: 9, token: "hidden" }];
   let fields;
   t.mock.method(DivarAccount, "find", () => ({
     select(value) { fields = value; return this; },
@@ -126,12 +127,14 @@ test("number status returns only dashboard fields and handles an empty collectio
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.deepEqual(await res.json(), {
-    ok: true, accounts: rows, stats: { total: 1, active: 1, dailyLookups: 3, capacity: 12 },
+    ok: true, accounts: [{ phone, status: "active", dailyLimit: 9, dailyLookups: 3,
+      totalLookups: 9, lastUsedAt: null, lastVerifiedAt: null }],
+    stats: { total: 1, active: 1, dailyLookups: 3, dailyLimit: 9, remaining: 6 },
   });
-  assert.equal(fields, "phone status dailyLookups dailyLimit totalLookups lastUsedAt -_id");
+  assert.doesNotMatch(fields, /token|preAuthSessionId|sessionId/);
   rows = [];
   assert.deepEqual(await (await request()).json(), {
-    ok: true, accounts: [], stats: { total: 0, active: 0, dailyLookups: 0, capacity: 0 },
+    ok: true, accounts: [], stats: { total: 0, active: 0, dailyLookups: 0, dailyLimit: 9, remaining: 0 },
   });
   role(["analytics:read"]);
   assert.equal((await request()).status, 403);
@@ -139,7 +142,7 @@ test("number status returns only dashboard fields and handles an empty collectio
 
 test("removal requires same origin and a single valid number, keeping it out of logs", async t => {
   const { request, logged } = await setup(t);
-  const remove = t.mock.method(DivarAccount, "deleteOne", async () => ({ deletedCount: 1 }));
+  const remove = t.mock.method(DivarAccount, "updateOne", async () => ({ matchedCount: 1 }));
   const body = JSON.stringify({ phone });
   assert.equal((await request("DELETE", { origin: "https://other.invalid" }, body)).status, 403);
   assert.equal((await request("DELETE", { "content-type": "text/plain" }, body)).status, 415);
@@ -149,7 +152,11 @@ test("removal requires same origin and a single valid number, keeping it out of 
   assert.equal((await request("PUT", {}, body)).status, 405);
   assert.equal(remove.mock.callCount(), 0);
   assert.deepEqual(await (await request("DELETE", {}, body)).json(), { ok: true });
-  assert.deepEqual(remove.mock.calls[0].arguments, [{ phone }]);
+  const [filter, change] = remove.mock.calls[0].arguments;
+  assert.equal(filter.phone, phone);
+  assert.equal(change.$set.status, "removed");
+  assert.ok(change.$unset.token && change.$unset.pendingAuth);
+  assert.ok(!change.$unset.dailyLookups);
   assert.ok(!JSON.stringify(logged).includes(phone));
 });
 
@@ -173,6 +180,6 @@ test("number registration only initiates verification for a valid phone", async 
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { ok: true, status: "pending_verification" });
   assert.equal(onboard.mock.callCount(), 1);
-  assert.deepEqual(onboard.mock.calls[0].arguments, [phone]);
+  assert.equal(onboard.mock.calls[0].arguments[0], phone);
   assert.ok(!JSON.stringify(logged).includes(phone));
 });

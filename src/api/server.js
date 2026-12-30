@@ -3,13 +3,20 @@ import { createCollector } from "./androidCollector.mjs";
 import { readFile, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { buildDashboardPayload } from "./dashboard.js";
-import { assignmentKeys, catalogPhoto, parseCatalogRequest, staffListing, staffScoreDetail, neutralMarketData } from "./staffCatalog.js";
+import { assignmentKeys, catalogMapPoint, catalogPhoto, parseCatalogRequest, staffListing, staffScoreDetail, neutralMarketData } from "./staffCatalog.js";
 import { isCatalogId } from "../storage/combinedCatalog.js";
 import { kashanoCatalog, kashanoDetail } from "./kashanoCatalog.js";
+import { privateRecords, privateSettings } from "../kashano/privateRecords.js";
+import { assignmentOwner } from "./assignmentOwner.js";
+import { kashanoStatus } from "./kashanoStatus.js";
+import { kashanoTokenStatus, updateKashanoToken } from "../kashano/tokenStore.js";
+import { marketQuality } from "./marketQuality.js";
+import { catalogHistory } from "./catalogHistory.js";
+import { MARKET_PREFIX, isMarketPath, resolveMarketRoute, marketError } from "./marketRoutes.js";
+import { authorizeMarketDelegation } from "../security/marketDelegation.js";
 import {
   buildScoreDetail,
   buildScoringAnalytics,
-  buildScoringWorkshop,
 } from "./scoringViews.js";
 import { buildLocationView } from "./locationViews.js";
 import { fetchNearbyPlaces } from "../services/neshanPlaces.js";
@@ -18,10 +25,10 @@ import {
   describeListingEvidence,
   listingEvidenceRunId,
 } from "./listingEvidence.js";
-import {
-  calculateSavedScenario,
-  scenarioDocument,
-} from "../scoring/scenarioService.js";
+import { normalizeScenarioConfig, scenarioDocument } from "../scoring/scenarioService.js";
+import { scenarioMembershipRequest, scenarioScope } from "../scoring/scenarioAccess.js";
+import { scenarioFields } from "../scoring/scenarioFields.js";
+import { previewScenario, scenarioWorkshop } from "../scoring/scenarioWorkshop.js";
 import {
   assertBuyerCriteriaPrivacy,
   BUYER_MATCH_AMENITIES,
@@ -35,7 +42,6 @@ import {
   KASHANO_CATALOG_PATH,
   isKashanoPath,
   isCatalogPath,
-  PUBLIC_DASHBOARD_FILE,
 } from "../security/authorization.js";
 import { createAnalyticsIdentityAdapter } from "../security/analyticsIdentityAdapter.js";
 import {
@@ -52,10 +58,11 @@ import {
   DIVAR_PRIVATE_VERIFY_PATH,
 } from "../security/divarPrivateContact.js";
 import { getDivarToken } from "../utils/divarUrl.js";
-import { DivarAccount } from "../models/divarAccount.js";
 import {
   initiateAccountOnboarding,
-  processIncomingSms,
+  accountOverview,
+  normalizeDigits,
+  removeAccount,
   manualVerifyOtp,
 } from "../collector/divarPoolManager.js";
 
@@ -126,7 +133,18 @@ function kashanoUnavailable(response, logger, requestId, path, error) {
   return sendJson(response, 503, { error: "staging-unavailable", requestId }, { sameOrigin: true });
 }
 
+const delegatedMarket = Symbol("delegatedMarket");
+
 function sendJson(response, status, value, { maximumBytes = null, sameOrigin = false } = {}) {
+  const market = response[delegatedMarket];
+  if (market) {
+    sameOrigin = true;
+    if (status >= 400) value = marketError(status, value, market.requestId);
+    else {
+      if (market.neutral) value = neutralMarketData(value);
+      maximumBytes ??= 8_388_608;
+    }
+  }
   const body = JSON.stringify(value, null, 2);
   if (maximumBytes && Buffer.byteLength(body) > maximumBytes) {
     return sendJson(response, 503, {
@@ -142,18 +160,6 @@ function sendJson(response, status, value, { maximumBytes = null, sameOrigin = f
   });
   response.end(body);
 }
-
-const STATIC_TYPES = {
-  ".css": "text/css; charset=utf-8",
-  ".html": "text/html; charset=utf-8",
-  ".ico": "image/x-icon",
-  ".js": "text/javascript; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".png": "image/png",
-  ".svg": "image/svg+xml",
-  ".webmanifest": "application/manifest+json; charset=utf-8",
-  ".woff2": "font/woff2",
-};
 
 async function readJson(file, fallback = null) {
   try {
@@ -194,24 +200,6 @@ function createCachedJsonReader(file, fallback = null) {
     pending = { signature, promise };
     return promise;
   };
-}
-
-async function sendStatic(response, file, type, cacheControl = "no-cache") {
-  try {
-    const body = await readFile(file);
-    response.writeHead(200, {
-      "Content-Type": type,
-      "Content-Length": body.length,
-      "Cache-Control": cacheControl,
-      "Content-Security-Policy":
-        "default-src 'self'; style-src 'self' 'unsafe-inline' https://static.neshan.org; script-src 'self' https://static.neshan.org; img-src 'self' data: blob: https:; connect-src 'self' https://*.neshan.org; worker-src blob:",
-    });
-    response.end(body);
-    return true;
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  }
 }
 
 function numberParam(value, fallback, minimum, maximum) {
@@ -467,6 +455,11 @@ function plainScenario(document) {
   return scenario;
 }
 
+function scenarioView(document, scope) {
+  const { createdBy, ...scenario } = plainScenario(document);
+  return { ...scenario, editable: scope.editable(scenario) };
+}
+
 function externalListing(listing, { includeProvider = false, webService = false } = {}) {
   const { source, ...fields } = listing;
   const latitude = listing.coordinates?.latitude;
@@ -495,21 +488,6 @@ export const _catalogFilterHelpers = {
     matchesScoreCriteria(score, listingQueryOptions(url), mode),
 };
 
-function dashboardRoute(pathname) {
-  return (
-    pathname === "/" ||
-    pathname === "/score-analytics" ||
-    pathname === "/score-workshop" ||
-    pathname === "/data-quality" ||
-    pathname === "/catalog" ||
-    /^\/kashano(?:\/[A-Za-z0-9_-]{1,192})?\/?$/.test(pathname) ||
-    pathname === "/buyer-matching" ||
-    pathname === "/auth/callback" ||
-    /^\/explore(?:\/[a-z0-9-]+)?$/i.test(pathname) ||
-    /^\/listing\/[A-Za-z0-9_-]+$/.test(pathname)
-  );
-}
-
 export function createAnalyticsServer({
   config,
   store,
@@ -520,6 +498,7 @@ export function createAnalyticsServer({
   identityAdapter = null,
   divarOptions,
   divarPrivateOptions,
+  neshanFetch,
   onboardDivarAccount = initiateAccountOnboarding,
 }) {
   const identity = identityAdapter || createAnalyticsIdentityAdapter(config);
@@ -556,7 +535,7 @@ export function createAnalyticsServer({
     null,
   );
   const scoredDocumentCache = { value: null, expiresAt: 0, pending: null };
-  const scenarioCalculationCache = new Map();
+  const workshop = scenarioWorkshop(store);
   const openaiVoice = new OpenAIVoiceService({
     apiKey: config.openaiApiKey,
     options: config.openai,
@@ -579,9 +558,8 @@ export function createAnalyticsServer({
       ...externalListing(listing, visibility),
       listingEvidence: describeListingEvidence(
         listing,
-        context?.scoreAvailable
-          ? context.scores.get(listing.token) || null
-          : undefined,
+        context?.scores?.get(listing.token) ?? listing.marketScore ??
+          (context?.scoreAvailable ? null : undefined),
         context?.runs.get(listingEvidenceRunId(listing)) || null,
       ),
       ...(listing.scenarioScore
@@ -597,18 +575,19 @@ export function createAnalyticsServer({
   const loadScoredDocument = async () => {
     if (typeof store.latestScoredListings === "function") {
       const latest = await store.latestScoredListings();
-      if (latest.listings.length)
-        return {
-          schemaVersion: "1.0.0",
-          scoringVersion: latest.model.version,
-          generatedAt: latest.model.generatedAt,
-          modelValidation: latest.model.metrics?.modelValidation || {},
-          summary: latest.model.metrics?.scoring || {},
-          valuationValidation:
-            latest.model.metrics?.scoring?.valuationValidation || {},
-          listings: latest.listings,
-          source: { type: "mongodb", modelId: latest.model.modelId },
-        };
+      // Mongo is authoritative even when the active model has no scores.
+      if (!latest?.model || !latest.listings.length) return null;
+      return {
+        schemaVersion: "1.0.0",
+        scoringVersion: latest.model.version,
+        generatedAt: latest.model.generatedAt,
+        modelValidation: latest.model.metrics?.modelValidation || {},
+        summary: latest.model.metrics?.scoring || {},
+        valuationValidation:
+          latest.model.metrics?.scoring?.valuationValidation || {},
+        listings: latest.listings,
+        source: { type: "mongodb", modelId: latest.model.modelId },
+      };
     }
     return readScoredSnapshot();
   };
@@ -629,38 +608,12 @@ export function createAnalyticsServer({
       });
     return scoredDocumentCache.pending;
   };
-  const calculateScenario = (scoredDocument, stored) => {
-    const scenario = plainScenario(stored);
-    const scoreVersion = [
-      scoredDocument?.source?.modelId,
-      scoredDocument?.scoringVersion,
-      scoredDocument?.generatedAt,
-      scoredDocument?.listings?.length,
-    ].join(":");
-    const key = JSON.stringify([
-      scenario.scenarioId,
-      scenario.updatedAt,
-      scenario.config,
-      scoreVersion,
-    ]);
-    if (scenarioCalculationCache.has(key))
-      return scenarioCalculationCache.get(key);
-    const calculated = calculateSavedScenario(scoredDocument, scenario);
-    scenarioCalculationCache.set(key, calculated);
-    while (scenarioCalculationCache.size > 24) {
-      scenarioCalculationCache.delete(
-        scenarioCalculationCache.keys().next().value,
-      );
-    }
-    return calculated;
-  };
-
-  const scenarioPage = async (scenarioId, options) => {
+  const scenarioPage = async (scenarioId, options, authorization) => {
     if (!scenarioModel)
       return { status: 503, error: "mongodb-required" };
     const [stored, scoredDocument] = await Promise.all([
       scenarioModel
-        .findOne({ scenarioId, active: true })
+        .findOne({ scenarioId, ...scenarioScope(authorization).filter })
         .lean(),
       readScoredDocument(),
     ]);
@@ -668,7 +621,7 @@ export function createAnalyticsServer({
       return { status: 404, error: "scenario-not-found" };
     if (!scoredDocument?.listings)
       return { status: 404, error: "scores-not-generated" };
-    const calculated = calculateScenario(scoredDocument, stored);
+    const calculated = await workshop.calculate(scoredDocument, plainScenario(stored));
     const { offset, limit } = options;
     const byToken = new Map(
       calculated.rows
@@ -680,8 +633,9 @@ export function createAnalyticsServer({
     const page = await store.queryListings({
       ...options,
       rankedTokens: [...byToken.keys()],
+      scenarioScores: [...byToken.values()].map(({ scenario }) => scenario.recommendation),
     });
-    if (options.catalog?.mode === "districts") return page;
+    if (["districts", "facets"].includes(options.catalog?.mode)) return page;
     const scenarioListings = page.listings.map((listing) => {
       const row = byToken.get(listing.token);
       return {
@@ -725,12 +679,24 @@ export function createAnalyticsServer({
   const collector = createCollector({ store, readJsonBody });
   const server = http.createServer(async (request, response) => {
     const startedAt = Date.now();
-    const requestId = randomUUID();
     const url = new URL(
       request.url,
       `http://${request.headers.host || "localhost"}`,
     );
     const originalPath = url.pathname;
+    const delegated = isMarketPath(originalPath);
+    const correlationId = request.headers["x-correlation-id"];
+    const requestId = delegated && typeof correlationId === "string" &&
+      /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(correlationId) ? correlationId : randomUUID();
+    const market = delegated ? resolveMarketRoute(request.method, originalPath) : null;
+    const ownerRequest = originalPath.match(/^\/internal\/v1\/listings\/([A-Za-z0-9_-]{1,200})\/assignment-owner$/);
+    const logPath = delegated ? MARKET_PREFIX + (market?.path ?? "/unknown")
+      : ownerRequest ? "/internal/v1/listings/:token/assignment-owner" : originalPath;
+    if (delegated) {
+      response[delegatedMarket] = { requestId };
+      response.setHeader("X-Request-ID", requestId);
+      response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    }
     if (originalPath.startsWith("/api/internal/collector/")) {
       if (!collector) return sendJson(response, 404, { error: "not-found" });
       return collector.handle(request, response, url);
@@ -740,22 +706,20 @@ export function createAnalyticsServer({
       logger.info("http.request", "JSON API request completed", {
         requestId,
         method: request.method,
-        path: url.pathname,
+        path: logPath,
         status: response.statusCode,
         elapsedMs: Date.now() - startedAt,
       });
     });
 
     try {
-      if (
-        originalPath === "/api/sms-webhook" &&
-        request.method === "POST"
-      ) {
-        const body = await readJsonBody(request, 65_536);
-        const result = await processIncomingSms(body);
-        return sendJson(response, 200, { ok: true, result });
+      // Check the original path before resolving any internal handler.
+      // The collector above has its own credential and remains independent.
+      if (config.apiOnly && !originalPath.startsWith("/internal/v1/") &&
+          !["/health", "/ready"].includes(originalPath)) {
+        return sendJson(response, 404, { error: "not-found" }, { sameOrigin: true });
       }
-
+      if (delegated && !market) return sendJson(response, 404, { error: "not-found" });
       if (originalPath === "/analytics-push") {
         if (request.method !== "POST")
           return sendJson(response, 405, { error: "method-not-allowed" });
@@ -788,22 +752,25 @@ export function createAnalyticsServer({
         });
         return sendJson(response, 200, result);
       }
+      const contactPath = market?.target ?? originalPath;
       const privateContactRoute = [
         DIVAR_PRIVATE_CONTACT_PATH,
         DIVAR_PRIVATE_LOGIN_PATH,
         DIVAR_PRIVATE_VERIFY_PATH,
         DIVAR_PRIVATE_LOOKUP_PATH,
-      ].includes(originalPath);
+      ].includes(contactPath);
       if (privateContactRoute) {
         response.setHeader("X-Request-ID", requestId);
         response.setHeader("Referrer-Policy", "no-referrer");
         const allowedMethods =
-          originalPath === DIVAR_PRIVATE_CONTACT_PATH
+          contactPath === DIVAR_PRIVATE_CONTACT_PATH
             ? ["GET", "DELETE"]
             : ["POST"];
         if (!allowedMethods.includes(request.method)) {
           return sendJson(response, 405, { error: "method-not-allowed" });
         }
+        const actor = market && await authorizeMarketDelegation(request, originalPath, config.security, identity, requestId, market.requiredScope);
+        if (actor && !actor.ok) return sendJson(response, actor.status, { error: actor.error });
         if (!divarPrivate) {
           return request.method === "GET"
             ? sendJson(response, 200, { status: "unavailable" })
@@ -811,8 +778,10 @@ export function createAnalyticsServer({
                 error: "divar-private-contact-not-configured",
               });
         }
-        if (request.method !== "GET") identity.validateOrigin(request);
-        const session = await identity.authenticate(request, {
+        if (!market && request.method !== "GET") identity.validateOrigin(request);
+        const session = market
+          ? await identity.privateContactSession(actor, request.headers, contactPath === DIVAR_PRIVATE_LOGIN_PATH)
+          : await identity.authenticate(request, {
           requiredScope: request.method === "DELETE" ? "analytics:catalog" : "analytics:admin",
           requestId,
         });
@@ -834,7 +803,7 @@ export function createAnalyticsServer({
           return sendJson(response, 415, { error: "json-required" });
         }
         const body = await readJsonBody(request, 1_024);
-        if (originalPath === DIVAR_PRIVATE_LOGIN_PATH) {
+        if (contactPath === DIVAR_PRIVATE_LOGIN_PATH) {
           const phone = body?.phone;
           if (typeof phone !== "string" || !/^09\d{9}$/.test(phone)) {
             return sendJson(response, 400, { error: "invalid-phone" });
@@ -854,7 +823,7 @@ export function createAnalyticsServer({
             ? sendJson(response, 200, result)
             : sendJson(response, 401, { error: "session-expired" });
         }
-        if (originalPath === DIVAR_PRIVATE_VERIFY_PATH) {
+        if (contactPath === DIVAR_PRIVATE_VERIFY_PATH) {
           const code = body?.code;
           if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) {
             return sendJson(response, 400, {
@@ -896,7 +865,7 @@ export function createAnalyticsServer({
             "No usable contact number returned",
             {
               requestId,
-              path: originalPath,
+              path: contactPath,
               reason: "NO_CONTACT_NUMBER",
             },
           );
@@ -1014,30 +983,10 @@ export function createAnalyticsServer({
           await identity.logout(request, response),
         );
       }
-      // The HTML shell contains no identity data or credential. It must load so
-      // the browser can show accessible auth states and start Web authorization.
-      if (
-        identity.enabled &&
-        request.method === "GET" &&
-        dashboardRoute(originalPath) &&
-        (originalPath !== "/data-quality" || request.headers.accept?.includes("text/html"))
-      ) {
-        const sent = await sendStatic(
-          response,
-          new URL("../../public/index.html", import.meta.url),
-          STATIC_TYPES[".html"],
-        );
-        if (sent) return;
-        return sendJson(response, 503, { error: "dashboard-not-built" });
-      }
-
-      const authorization = await authorizeAnalyticsRequestWithIdentity(
-        request,
-        originalPath,
-        config.security,
-        identity,
-        requestId,
-      );
+      const authorization = market
+        ? await authorizeMarketDelegation(request, originalPath, config.security, identity, requestId, market.requiredScope,
+          scenarioMembershipRequest(market, request.method, url.searchParams.get("scenario")))
+        : await authorizeAnalyticsRequestWithIdentity(request, originalPath, config.security, identity, requestId);
       if (!authorization.ok) {
         logger.warn(
           "http.authorization.denied",
@@ -1045,30 +994,77 @@ export function createAnalyticsServer({
           {
             requestId,
             method: request.method,
-            path: originalPath,
-            requiredRole: authorization.classification.role,
+            path: logPath,
+            requiredRole: market?.requiredScope ?? authorization.classification.role,
             status: authorization.status,
             error: authorization.error,
           },
         );
         return sendJson(response, authorization.status, {
           error: authorization.error,
-          requiredRole: authorization.classification.role,
+          requiredRole: market?.requiredScope ?? authorization.classification.role,
           requestId,
         });
       }
 
-      if (isCatalogPath(originalPath)) {
+      // Resolve the private route only after authenticating the service and
+      // checking the acting user's current scopes with Web.
+      if (market) {
+        const admin = authorization.scopes.includes("analytics:admin");
+        if (!admin && market.token?.startsWith("kashano_")) {
+          return sendJson(response, 404, { error: "listing-not-found" });
+        }
+        if (request.method !== "GET" && !["/ai/voice/catalog-filters", "/crawl"].includes(market.path) &&
+            !/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || "")) {
+          return sendJson(response, 415, { error: "json-required" });
+        }
+        if (market.path === "/admin/quality" || market.path === "/admin/kashano-token") {
+          if (!admin) return sendJson(response, 403, { error: "forbidden" });
+          const connection = store.mongo?.connection;
+          if (!connection?.db) return sendJson(response, 503, { error: "mongodb-required" });
+          if (market.path === "/admin/quality") {
+            return sendJson(response, 200, await marketQuality(connection.db, url.searchParams, store.catalogTokenFilter?.token?.$nin));
+          }
+          const status = request.method === "GET"
+            ? await kashanoTokenStatus(connection)
+            : await updateKashanoToken(connection, await readJsonBody(request, 9000), authorization.principal);
+          return sendJson(response, 200, status);
+        }
+        if (market.path === "/admin/kashano-status") {
+          const db = store.mongo?.connection?.db;
+          if (!db) return sendJson(response, 503, { error: "mongodb-required" });
+          return sendJson(response, 200, await kashanoStatus(db));
+        }
+        // The user catalog has its own role-specific projection. Strip
+        // nested source metadata from old scoring and operational snapshots.
+        response[delegatedMarket].neutral = !admin && !isCatalogPath(market.target) && market.path !== "/map-config";
+        url.pathname = market.target;
+      }
+
+      if (isCatalogPath(url.pathname)) {
         const reply = (status, data) => sendJson(response, status, data, { sameOrigin: true, maximumBytes: 2_097_152 });
         if (request.method !== "GET") return reply(405, { error: "method-not-allowed" });
         const route = parseCatalogRequest(url);
         const admin = authorization.scopes.includes("analytics:admin");
         const reader = authorization.scopes.includes("analytics:read");
+        const photoBase = market ? MARKET_PREFIX + "/catalog" : "/api/catalog";
         if (!route || (!admin && route.token?.startsWith("kashano_"))) return reply(404, { error: "listing-not-found" });
+        const providers = url.searchParams.getAll("provider");
+        if (providers.length && !admin) return reply(403, { error: "forbidden" });
+        if (providers.length && (route.token || providers.length !== 1 || !["divar", "kashano"].includes(providers[0])))
+          return reply(400, { error: "invalid-provider" });
         if (typeof store.catalogRows !== "function") return reply(503, { error: "mongodb-required", requestId });
         if (route.token) {
           if (route.mode === "matches" && !reader) return reply(403, { error: "forbidden" });
-          const row = (await store.catalogRows([route.token])).get(route.token);
+          if (route.mode === "history") {
+            const limit = numberParam(url.searchParams.get("limit"), 50, 1, 100);
+            const rawBefore = url.searchParams.get("before");
+            const before = rawBefore ? new Date(rawBefore) : null;
+            if (before && !Number.isFinite(before.getTime())) return reply(400, { error: "invalid-history-date" });
+            const history = await catalogHistory(store, route.token, { admin, limit, before });
+            return history ? reply(200, history) : reply(404, { error: "listing-not-found" });
+          }
+          const row = (await store.catalogRows([route.token], { photosOnly: route.mode === "photos" })).get(route.token);
           if (!row) return reply(404, { error: "listing-not-found" });
           if (route.mode === "photos") {
             if (await catalogPhoto(row, route.index, url.searchParams.get("thumb") === "1",
@@ -1082,19 +1078,25 @@ export function createAnalyticsServer({
             });
             return reply(200, result);
           }
-          const [listing] = await annotateListings([row], { includeProvider: true });
-          return reply(200, staffListing(listing, { admin }));
+          const point = await catalogMapPoint(row, store.mongo?.connection, authorization.principal).catch(() => {
+            logger.warn("http.listing.map.unavailable", "Map point unavailable", { requestId });
+            return null;
+          });
+          const [listing] = await annotateListings([{ ...row, coordinates: point }], { includeProvider: true });
+          return reply(200, staffListing(listing, { admin, photoBase }));
         }
         const { mode } = route;
         const region = url.searchParams.get("region");
         if (region !== null && !/^(?:[1-9]|1[0-9]|2[0-2])$/.test(region))
           return reply(400, { error: "invalid-region" });
         const options = listingQueryOptions(url, Math.max(4000, config.search?.queryMaxTimeMs || 0));
-        options.catalog = { mode, region: mode === "list" && region ? Number(region) : null, admin };
+        options.catalog = { mode, region: mode === "list" && region ? Number(region) : null, admin, provider: providers[0] };
         const scenario = url.searchParams.get("scenario");
-        const ranked = scenario && scenario !== "all" && mode !== "facets";
-        if (ranked && !reader) return reply(403, { error: "forbidden" });
-        const result = ranked ? await scenarioPage(scenario, options) : await store.queryListings(options);
+        const ranked = scenario && scenario !== "all";
+        // The Web catalog lets agency accounts apply a saved ranking without
+        // access to the workshop, model configuration or raw scoring data.
+        if (ranked && !market && !reader) return reply(403, { error: "forbidden" });
+        const result = ranked ? await scenarioPage(scenario, options, authorization) : await store.queryListings(options);
         if (result.error) return reply(result.status, { error: result.error });
         if (mode !== "list") return reply(200, result);
         const { offset, limit } = options;
@@ -1102,49 +1104,43 @@ export function createAnalyticsServer({
         return reply(200, {
           schemaVersion: "1.0.0", generatedAt: new Date().toISOString(), total: result.total,
           offset, limit, hasMore: offset + page.length < result.total,
-          listings: page.map(row => staffListing(row, { admin, summary: true })),
+          listings: page.map(row => staffListing(row, { admin, summary: true, photoBase })),
         });
       }
 
-      if (isKashanoPath(originalPath)) {
+      if (isKashanoPath(url.pathname)) {
         if (request.method !== "GET") return sendJson(response, 405, { error: "method-not-allowed" });
         const connection = store.mongo?.connection;
-        if (!connection?.db) return kashanoUnavailable(response, logger, requestId, originalPath);
-        const record = originalPath === KASHANO_CATALOG_PATH
+        if (!connection?.db) return kashanoUnavailable(response, logger, requestId, url.pathname);
+        const record = url.pathname === KASHANO_CATALOG_PATH
           ? await kashanoCatalog(connection.db, url.searchParams)
-          : await kashanoDetail(connection, originalPath.slice(KASHANO_CATALOG_PATH.length + 1), authorization.principal);
+          : await kashanoDetail(connection, url.pathname.slice(KASHANO_CATALOG_PATH.length + 1), authorization.principal);
         return sendJson(response, record ? 200 : 404, record ?? { error: "listing-not-found" }, { sameOrigin: true });
       }
 
-      if (originalPath === DIVAR_ACCOUNTS_PATH) {
-        if (request.method === "GET") {
-          const accounts = await DivarAccount.find({})
-            .select(
-              "phone status dailyLookups dailyLimit totalLookups lastUsedAt -_id",
-            )
-            .sort({ createdAt: -1 })
-            .lean();
-          const active = accounts.filter(
-            (account) => account.status === "active",
-          );
-          const stats = {
-            total: accounts.length,
-            active: active.length,
-            dailyLookups: accounts.reduce(
-              (sum, a) => sum + (a.dailyLookups ?? 0),
-              0,
-            ),
-            capacity: active.reduce((sum, a) => sum + (a.dailyLimit ?? 20), 0),
-          };
-          return sendJson(response, 200, { ok: true, stats, accounts });
-        }
+      if (market?.path === "/admin/divar-pool/contact") {
+        const body = await readJsonBody(request, 1024);
+        const token = body?.listingToken;
+        if (typeof token !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(token) ||
+            token.startsWith("kashano_") || Object.keys(body).length !== 1)
+          return sendJson(response, 400, { error: "invalid-body" });
+        const row = await store.listingModel.findOne({
+          token, "source.provider": { $in: [null, "divar"] },
+        }).select({ contactPhone: 1, _id: 0 }).maxTimeMS(2000).lean();
+        if (!row) return sendJson(response, 404, { error: "listing-not-found" });
+        const phone = /^09\d{9}$/.test(row.contactPhone) ? row.contactPhone : null;
+        return sendJson(response, 200, { phone });
+      }
+
+      if (url.pathname === DIVAR_ACCOUNTS_PATH) {
+        if (request.method === "GET") return sendJson(response, 200, await accountOverview());
 
         if (!["POST", "DELETE"].includes(request.method)) {
           response.setHeader("Allow", "GET, POST, DELETE");
           return sendJson(response, 405, { error: "method-not-allowed" });
         }
 
-        identity.validateOrigin(request);
+        if (!market) identity.validateOrigin(request);
         if (
           !/^application\/json(?:\s*;|$)/i.test(
             request.headers["content-type"] || "",
@@ -1159,56 +1155,39 @@ export function createAnalyticsServer({
         if (!body || Object.keys(body).some(key => !allowed.includes(key)) || (verification && !body.code)) {
           return sendJson(response, 400, { error: "invalid-body" });
         }
-        const phone =
-          typeof body?.phone === "string" ? body.phone.trim() : null;
-
-        if (!phone || !/^09\d{9}$/.test(phone)) {
-          return sendJson(response, 400, { error: "invalid-phone" });
-        }
-
-        if (request.method === "POST") {
-          // Manual OTP verification action
-          if (body.action === "verify" && body.code) {
-            try {
-              const res = await manualVerifyOtp(phone, body.code);
-              return sendJson(response, 200, {
-                ok: true,
-                status: "active",
-                res,
-              });
-            } catch (verifyErr) {
-              return sendJson(response, 400, { error: verifyErr.message });
-            }
-          }
-
-          // Trigger Divar Login: sends real SMS and puts account in 'pending_verification'
-          try {
-            await onboardDivarAccount(phone);
-            return sendJson(response, 200, {
-              ok: true,
-              status: "pending_verification",
-            });
-          } catch (onboardErr) {
-            logger.warn("divar.onboard.failed", "Divar onboarding failed", {
-              phone,
-              error: onboardErr.message,
-            });
-            return sendJson(response, 502, {
-              error: onboardErr.message || "divar-initiate-failed",
-            });
-          }
-        }
-
+        const phone = normalizeDigits(body.phone);
+        if (!/^09\d{9}$/.test(phone)) return sendJson(response, 400, { error: "invalid-phone" });
         if (request.method === "DELETE") {
-          const result = await DivarAccount.deleteOne({ phone });
-          if (!result.deletedCount)
-            return sendJson(response, 404, { error: "account-not-found" });
+          const result = await removeAccount(phone);
+          if (!result.matchedCount) return sendJson(response, 404, { error: "account-not-found" });
           return sendJson(response, 200, { ok: true });
+        }
+        try {
+          if (verification) {
+            await manualVerifyOtp(phone, body.code, { tokenKey: config.divar?.tokenKey });
+          } else {
+            await onboardDivarAccount(phone, { tokenKey: config.divar?.tokenKey });
+          }
+          return sendJson(response, 200, { ok: true, status: verification ? "active" : "pending_verification" });
+        } catch (error) {
+          const reasons = {
+            DIVAR_POOL_NOT_CONFIGURED: [503, "divar-pool-not-configured"],
+            DIVAR_POOL_PAUSED: [429, "rate-limited"],
+            NO_PENDING_SESSION: [400, "verification-expired"],
+            INVALID_LOGIN_INPUT: [400, "invalid-verification-code"],
+            DIVAR_LOGIN_REJECTED: [400, "divar-login-rejected"],
+            DIVAR_ACCESS_BLOCKED: [429, "divar-access-blocked"],
+            DIVAR_CAPTCHA_REQUIRED: [429, "divar-captcha-required"],
+          };
+          const [status, code] = Object.hasOwn(reasons, error.message)
+            ? reasons[error.message] : [502, "upstream-failed"];
+          logger.warn("divar.onboard.failed", "Divar onboarding failed", { requestId, status, reason: code });
+          return sendJson(response, status, { error: code });
         }
       }
 
-      if (authorization.classification.audience === "web-staff" && originalPath.startsWith("/listing-assignments/")) {
-        identity.validateOrigin(request);
+      if ((market || authorization.classification.audience === "web-staff") && url.pathname.startsWith("/listing-assignments/")) {
+        if (!market) identity.validateOrigin(request);
         if (
           String(request.headers["content-type"] || "")
             .split(";")[0]
@@ -1219,7 +1198,7 @@ export function createAnalyticsServer({
         }
         const body = await readJsonBody(request, 32_768);
         const action =
-          originalPath === "/listing-assignments/summary"
+          url.pathname === "/listing-assignments/summary"
             ? "summary"
             : "assign";
         const rawTokens = action === "summary" ? body?.tokens : [body?.token];
@@ -1259,7 +1238,14 @@ export function createAnalyticsServer({
             assignees: [],
           }));
         }
-        const myListingsUrl = new URL(
+        // Only a delegated Web caller can request the private draft lookup
+        // keys. The gateway consumes these before sending the browser roster.
+        if (market && action === "summary" && request.headers["x-owj-assignment-keys"] === "1") {
+          for (const row of result.listings) {
+            if (row.assignedToMe) row.assignmentKey = references.get(row.token);
+          }
+        }
+        const myListingsUrl = market ? "/admin#Myproperties" : new URL(
           "/admin#Myproperties",
           identity.webAuthorizeUrl,
         ).href;
@@ -1267,6 +1253,21 @@ export function createAnalyticsServer({
       }
 
       const webService = authorization.classification.audience === "service";
+      // This operation is deliberately outside the delegated browser gateway.
+      // Do not add owner data to public or internal listing projections.
+      if (webService && request.method === "GET" && ownerRequest) {
+        const token = ownerRequest[1];
+        const options = { sameOrigin: true, maximumBytes: 2048 };
+        if (token.startsWith("kashano_")) return sendJson(response, 404, { error: "listing-not-found" }, options);
+        try {
+          const resolved = await resolveCatalogToken(token);
+          if (!resolved) return sendJson(response, 404, { error: "listing-not-found" }, options);
+          const owner = await assignmentOwner(store, resolved, authorization.principal);
+          return sendJson(response, 200, { token, owner }, options);
+        } catch {
+          return sendJson(response, 503, { error: "assignment-owner-unavailable" }, options);
+        }
+      }
       // Internal v1 is an authenticated compatibility adapter over the stable
       // public market contracts. The service credential is never returned to
       // a browser, and CRM/customer identity is not accepted by these routes.
@@ -1288,18 +1289,24 @@ export function createAnalyticsServer({
           return sendJson(response, 400, { error: "invalid-listing-tokens" });
         }
         const tokens = [...new Set(body.tokens)];
-        const found =
-          typeof store.listingPhotos === "function"
-            ? await store.listingPhotos(tokens)
-            : tokens.map((token) => store.getListing(token)).filter(Boolean);
+        const regular = tokens.filter(token => !isCatalogId(token) && !token.startsWith("kashano_"));
+        const aliases = tokens.filter(isCatalogId);
+        const [found, rows] = await Promise.all([
+          !regular.length ? [] : typeof store.listingPhotos === "function"
+            ? store.listingPhotos(regular) : regular.map(token => store.getListing(token)).filter(Boolean),
+          aliases.length ? store.catalogRows(aliases, { summary: true }) : new Map(),
+        ]);
         return sendJson(response, 200, {
-          listings: found.map(({ token, images }) => ({
-            token,
-            images: (images || [])
-              .slice(0, 4)
-              .map(({ thumbnailUrl, url }) => ({ thumbnailUrl, url })),
-          })),
-        });
+          listings: [
+            ...found.map(({ token, images, imageCount }) => ({
+              token, imageCount: imageCount ?? images?.length ?? 0,
+              images: (images || []).slice(0, 4).map(({ thumbnailUrl, url }) => ({ thumbnailUrl, url })),
+            })),
+            ...aliases.filter(key => rows.has(key)).map(key => ({
+              token: key, images: [], imageCount: rows.get(key).imageCount ?? rows.get(key).images?.length ?? 0,
+            })),
+          ],
+        }, { sameOrigin: true, maximumBytes: 1_048_576 });
       }
       if (
         request.method === "GET" &&
@@ -1320,7 +1327,25 @@ export function createAnalyticsServer({
           const listing = (await store.catalogRows([key])).get(key);
           if (!listing) return sendJson(response, 404, { error: "listing-not-found" });
           const [row] = await annotateListings([listing], { includeProvider: true });
-          return sendJson(response, 200, { ...staffListing(row), images: [] }, { sameOrigin: true });
+          const provider = listing.source?.provider ?? "divar";
+          const file = staffListing(row);
+          // Project technical choices only when preparing the authenticated
+          // binder file. Old normalized listings can still use their archive.
+          if (webService && provider === "kashano" && url.searchParams.get("assignment") === "1" &&
+              process.env.KASHANO_PRIVATE_KEY && store.mongo?.connection?.db) {
+            const connection = store.mongo.connection;
+            const fields = await privateRecords(connection, privateSettings(connection.db.databaseName, process.env))
+              .readAssignmentFacts(listing.token.slice("kashano_".length), authorization.principal);
+            if (fields) {
+              file.propertyDetails = { ...file.propertyDetails, ...fields.propertyDetails };
+              file.amenities = { ...file.amenities, ...fields.amenities };
+            }
+          }
+          return sendJson(response, 200, {
+            ...file, token: key, images: [], source: { provider },
+            assignmentKey: provider === "divar" ? listing.token : key,
+            ...(provider === "divar" && { url: listing.url }),
+          }, { sameOrigin: true, maximumBytes: 1_048_576 });
         }
         if (request.method === "GET" && internalListing)
           url.pathname = `/listings/${internalListing[1]}`;
@@ -1335,13 +1360,15 @@ export function createAnalyticsServer({
       }
 
       if (request.method === "GET" && url.pathname === "/ready") {
-        const identityReady = !identity.enabled || identity.client.configured;
+        const requireWeb = config.apiOnly || identity.enabled || delegated;
+        const identityReady = !requireWeb || Boolean(identity.client?.configured &&
+          (!config.apiOnly || config.security?.webServiceToken));
         return sendJson(response, identityReady ? 200 : 503, {
           status: identityReady ? "ready" : "not-ready",
           service: "owj-market-analytics",
           storage: config.mongoUri ? "mongodb" : "json",
-          webIdentity: identity.enabled
-            ? identity.client.configured
+          webIdentity: requireWeb
+            ? identityReady
               ? "configured"
               : "unavailable"
             : "disabled",
@@ -1428,7 +1455,7 @@ export function createAnalyticsServer({
             : Promise.resolve({ districts: [], categories: [] }),
           scenarioModel
             ? scenarioModel
-                .find({ active: true })
+                .find(scenarioScope(authorization).filter)
                 .select({ _id: 0, scenarioId: 1, name: 1 })
                 .lean()
             : Promise.resolve([]),
@@ -1593,7 +1620,7 @@ export function createAnalyticsServer({
                     logger.warn(
                       "market-metrics.unavailable",
                       "Full-database data-quality metrics unavailable; using bounded working set",
-                      { error: error.message },
+                      market ? { requestId } : { error: error.message },
                     );
                     return null;
                   })
@@ -1637,7 +1664,7 @@ export function createAnalyticsServer({
                   logger.warn(
                     "market-metrics.unavailable",
                     "Full-database dashboard metrics unavailable; using bounded working set",
-                    { error: error.message },
+                    market ? { requestId } : { error: error.message },
                   );
                   return null;
                 })
@@ -1808,8 +1835,19 @@ export function createAnalyticsServer({
           fullListing,
         );
         if (detail) {
-          const current =
-            typeof store.publicListing === "function"
+          const evidence = detail.listing.evidence;
+          if (store.catalogRows && evidence?.comparables?.some(row => row.token?.startsWith("kashano_"))) {
+            const rows = evidence.comparables.filter(row => typeof row.token === "string");
+            const keys = await assignmentKeys(store, rows.map(row => row.token));
+            // Never mutate cached score snapshots. A retired comparable can no
+            // longer be opened and must not generate a broken link.
+            detail.listing = { ...detail.listing, evidence: { ...evidence,
+              comparables: rows.flatMap((row, i) => keys[i] ? [{ ...row, token: keys[i] }] : []),
+            } };
+          }
+          const current = token.startsWith("kashano_") && store.catalogRows
+            ? (await store.catalogRows([token])).get(token)
+            : typeof store.publicListing === "function"
               ? await store.publicListing(token, {
                   queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
                 })
@@ -1853,7 +1891,9 @@ export function createAnalyticsServer({
         const document = await readScoredDocument();
         if (!document?.listings)
           return sendJson(response, 404, { error: "scores-not-generated" });
-        return sendJson(response, 200, buildScoringWorkshop(document));
+        const { listings, ...info } = await workshop.load(document);
+        return sendJson(response, 200, { ...info, listings: listings.map(({ facts, catalogId, ...row }) =>
+          ({ ...row, token: !market || authorization.scopes.includes("analytics:admin") ? row.token : catalogId })) });
       }
 
       if (request.method === "GET" && url.pathname === "/model-versions") {
@@ -1922,68 +1962,83 @@ export function createAnalyticsServer({
         const limit = numberParam(url.searchParams.get("limit"), 50, 1, 500);
         const token = await resolveCatalogToken(scoreHistoryMatch[1]);
         if (!token) return sendJson(response, 404, { error: "listing-not-found" });
+        const history = await store.listingScoreHistory(token, { limit });
+        // The Web history chart needs the score series. Snapshots can
+        // contain old provider tokens, contact fields and comparison URLs.
+        const scores = market ? history.map(({ generatedAt, scoringVersion, rank, recommendation,
+          dealValue, confidence, propertyQuality, risk, band }) => ({
+          generatedAt, scoringVersion, rank, recommendation, dealValue, confidence, propertyQuality, risk, band,
+        })) : neutralMarketData(history);
+        return sendJson(response, 200, { token: scoreHistoryMatch[1], scores });
+      }
+
+      if (market?.path === "/scoring-scenarios/preview") {
+        const body = await readJsonBody(request);
+        const config = normalizeScenarioConfig(body?.config);
+        const document = await readScoredDocument();
+        if (!document?.listings) return sendJson(response, 404, { error: "scores-not-generated" });
+        return sendJson(response, 200, previewScenario(document, await workshop.load(document), config,
+          authorization.scopes.includes("analytics:admin")));
+      }
+
+      if (market?.path === "/scoring-scenarios/options") {
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        const scenarios = await scenarioModel.find(scenarioScope(authorization).filter)
+          .select({ _id: 0, scenarioId: 1, name: 1 })
+          .sort({ updatedAt: -1 })
+          .lean();
         return sendJson(response, 200, {
-          token: scoreHistoryMatch[1],
-          scores: neutralMarketData(await store.listingScoreHistory(token, { limit })),
+          scenarios: scenarios.map(({ scenarioId, name }) => ({ scenarioId, name })),
         });
       }
 
       if (request.method === "GET" && url.pathname === "/scoring-scenarios") {
-        if (!scenarioModel)
-          return sendJson(response, 503, { error: "mongodb-required" });
-        const scenarios = await scenarioModel
-          .find({ active: true })
-          .sort({ updatedAt: -1 })
-          .lean();
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        const scope = scenarioScope(authorization);
+        const scenarios = await scenarioModel.find(scope.filter).sort({ updatedAt: -1 }).lean();
         return sendJson(response, 200, {
-          scenarios: scenarios.map(plainScenario),
+          scenarios: scenarios.map(item => scenarioView(item, scope)),
+          members: scope.members, fields: scenarioFields,
         });
       }
 
       if (request.method === "POST" && url.pathname === "/scoring-scenarios") {
-        if (!scenarioModel)
-          return sendJson(response, 503, { error: "mongodb-required" });
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
         const body = await readJsonBody(request);
-        const scenario = scenarioDocument(
-          body,
-          await store.activeScoringVersion(),
-        );
-        const saved = await scenarioModel.create(scenario);
-        return sendJson(response, 201, plainScenario(saved));
+        const scope = scenarioScope(authorization);
+        const scenario = scenarioDocument(body, await store.activeScoringVersion());
+        const saved = await scenarioModel.create({ ...scenario, ...scope.assignment(body) });
+        return sendJson(response, 201, scenarioView(saved, scope));
       }
 
-      const scenarioUpdateMatch = url.pathname.match(
-        /^\/scoring-scenarios\/([A-Za-z0-9_-]+)$/,
-      );
+      const scenarioUpdateMatch = url.pathname.match(/^\/scoring-scenarios\/([A-Za-z0-9_-]+)$/);
       if (request.method === "PUT" && scenarioUpdateMatch) {
-        if (!scenarioModel)
-          return sendJson(response, 503, { error: "mongodb-required" });
-        const filter = { scenarioId: scenarioUpdateMatch[1], active: true };
+        if (!scenarioModel) return sendJson(response, 503, { error: "mongodb-required" });
+        const scope = scenarioScope(authorization);
+        const filter = { ...scope.filter, scenarioId: scenarioUpdateMatch[1] };
         const existing = await scenarioModel.findOne(filter).lean();
-        if (!existing)
-          return sendJson(response, 404, { error: "scenario-not-found" });
+        if (!existing) return sendJson(response, 404, { error: "scenario-not-found" });
         const body = await readJsonBody(request);
-        const scenario = scenarioDocument(
-          body,
-          await store.activeScoringVersion(),
-          plainScenario(existing),
+        const assignment = scope.assignment(body, existing);
+        const scenario = scenarioDocument(body, await store.activeScoringVersion(), plainScenario(existing));
+        const saved = await scenarioModel.findOneAndReplace(
+          { ...filter, updatedAt: existing.updatedAt }, { ...scenario, ...assignment },
+          { returnDocument: "after", runValidators: true },
         );
-        const saved = await scenarioModel.findOneAndReplace(filter, scenario, {
-          returnDocument: "after",
-          runValidators: true,
-        });
-        if (!saved)
-          return sendJson(response, 404, { error: "scenario-not-found" });
-        return sendJson(response, 200, plainScenario(saved));
+        if (!saved) return sendJson(response, 409, { error: "listing-changed" });
+        return sendJson(response, 200, scenarioView(saved, scope));
       }
 
-      const scenarioScoresMatch = url.pathname.match(
-        /^\/scoring-scenarios\/([A-Za-z0-9_-]+)\/scores$/,
-      );
+      const scenarioScoresMatch = url.pathname.match(/^\/scoring-scenarios\/([A-Za-z0-9_-]+)\/scores$/);
       if (request.method === "GET" && scenarioScoresMatch) {
-        const page = await scenarioPage(scenarioScoresMatch[1], listingQueryOptions(url, config.search?.queryMaxTimeMs));
+        const options = listingQueryOptions(url, config.search?.queryMaxTimeMs);
+        const admin = authorization.scopes?.includes("analytics:admin");
+        if (market) options.catalog = { mode: "list", admin };
+        const page = await scenarioPage(scenarioScoresMatch[1], options, authorization);
         if (page.error) return sendJson(response, page.status, { error: page.error });
-        return sendJson(response, 200, { ...page, listings: await annotateListings(page.listings) });
+        const listings = await annotateListings(page.listings, { includeProvider: Boolean(market) });
+        return sendJson(response, 200, { ...page, listings: !market ? listings : listings.map(row =>
+          staffListing(row, { admin, summary: true, photoBase: MARKET_PREFIX + "/catalog" })) });
       }
 
       const listingScenarioScoresMatch = url.pathname.match(
@@ -1997,30 +2052,24 @@ export function createAnalyticsServer({
         const scoredDocument = await readScoredDocument();
         if (!scoredDocument?.listings)
           return sendJson(response, 404, { error: "scores-not-generated" });
-        const scenarios = await scenarioModel
-          .find({ active: true })
-          .sort({ updatedAt: -1 })
-          .lean();
-        const scores = scenarios.flatMap((stored) => {
-          const calculated = calculateScenario(scoredDocument, stored);
-          const row = calculated.rows.find(
-            (item) => item.token === token,
-          );
-          return row
-            ? [
-                {
-                  scenarioId: calculated.scenarioId,
-                  name: calculated.name,
-                  rank: row.scenario.rank,
-                  recommendation: row.scenario.recommendation,
-                  band: row.scenario.band,
-                  dealValue: row.scenario.dealValue,
-                  propertyQuality: row.scenario.property.score,
-                  neighborhoodScore: row.scenario.neighborhoodScore,
-                },
-              ]
-            : [];
-        });
+        const scenarios = await scenarioModel.find(scenarioScope(authorization).filter)
+          .sort({ updatedAt: -1 }).lean();
+        const scores = [];
+        for (const stored of scenarios) {
+          const calculated = await workshop.calculate(scoredDocument, plainScenario(stored));
+          const row = calculated.rows.find(item => item.token === token);
+          if (!row) continue;
+          scores.push({
+            scenarioId: calculated.scenarioId,
+            name: calculated.name,
+            rank: row.scenario.rank,
+            recommendation: row.scenario.recommendation,
+            band: row.scenario.band,
+            dealValue: row.scenario.dealValue,
+            propertyQuality: row.scenario.property.score,
+            neighborhoodScore: row.scenario.neighborhoodScore,
+          });
+        }
         return sendJson(response, 200, { scores });
       }
 
@@ -2151,6 +2200,21 @@ export function createAnalyticsServer({
 
       if (request.method === "GET" && url.pathname === "/listings") {
         const options = listingQueryOptions(url, config.search?.queryMaxTimeMs);
+        if (webService && url.searchParams.get("catalog") === "combined") {
+          if (!store.catalogRows) return sendJson(response, 503, { error: "mongodb-required" });
+          const { offset, limit } = options;
+          const { listings, total } = await store.queryListings({
+            ...options, status: "active", catalog: { mode: "list", region: null, admin: false },
+          });
+          return sendJson(response, 200, {
+            schemaVersion: "1.0.0", generatedAt: new Date().toISOString(),
+            total, offset, limit, hasMore: offset + listings.length < total,
+            listings: listings.map(row => {
+              const view = staffListing(row, { summary: true });
+              return { ...view, token: row.source?.provider === "kashano" ? view.token : row.token, images: [] };
+            }),
+          }, { sameOrigin: true, maximumBytes: 2_097_152 });
+        }
         const {
           offset,
           limit,
@@ -2236,6 +2300,13 @@ export function createAnalyticsServer({
                 queryMaxTimeMs: config.search?.queryMaxTimeMs || 2_000,
               })
             : store.getListing(publicListingMatch[1]);
+        if (webService && listing) {
+          const [view] = await annotateListings([listing], { webService });
+          return sendJson(response, 200, {
+            ...view, source: { provider: listing.source?.provider ?? "divar" },
+            assignmentKey: listing.token, imageCount: listing.imageCount ?? listing.images?.length ?? 0,
+          }, { sameOrigin: true, maximumBytes: 1_048_576 });
+        }
         return listing
           ? sendJson(response, 200, (await annotateListings([listing], { webService }))[0], {
               maximumBytes: 1_048_576,
@@ -2265,7 +2336,7 @@ export function createAnalyticsServer({
           logger.warn(
             "http.listing.refetch.failed",
             "Manual public listing refetch failed",
-            {
+            market ? { requestId, status: error.status ?? null } : {
               token: refetchListingMatch[1],
               status: error.status ?? null,
               error: error.message,
@@ -2282,21 +2353,33 @@ export function createAnalyticsServer({
         /^\/listings\/([A-Za-z0-9_-]+)\/nearby-places$/,
       );
       if (request.method === "POST" && nearbyMatch) {
-        const listing = store.getListing(nearbyMatch[1]);
-        if (!listing)
+        // The Divar process cache is bounded and does not contain Kashano.
+        // Resolve both provider and neutral IDs under the active catalog scope.
+        const key = nearbyMatch[1];
+        const listing = store.catalogRows
+          ? (await store.catalogRows([key])).get(key)
+          : store.getListing(key);
+        // The retiring operator endpoint never offered Kashano records.
+        // Those require a delegated Web superadmin session.
+        if (!listing || (!market && (listing.source?.provider === "kashano" || key !== listing.token)))
           return sendJson(response, 404, { error: "listing-not-found" });
         try {
+          const point = await catalogMapPoint(listing, store.mongo?.connection, authorization.principal);
           const nearbyPlaces = await fetchNearbyPlaces({
-            latitude: listing.coordinates?.latitude,
-            longitude: listing.coordinates?.longitude,
+            latitude: point?.latitude,
+            longitude: point?.longitude,
             apiKey: config.neshanServiceKey,
+            fetchImpl: neshanFetch,
             radiusMeters: config.neshanNearbyRadiusMeters,
             resultsPerLayer: config.neshanNearbyResultsPerLayer,
           });
           const updated = await store.updateNearbyPlaces(
             listing.token,
             nearbyPlaces,
+            listing,
           );
+          if (!updated) return sendJson(response, 409, { error: "listing-changed" });
+          if (market) return sendJson(response, 200, { nearbyPlaces });
           return sendJson(response, 200, {
             nearbyPlaces,
             listing: externalListing(updated, { includeProvider: authorization.scopes?.includes("analytics:admin") }),
@@ -2305,8 +2388,9 @@ export function createAnalyticsServer({
           logger.warn(
             "http.listing.nearby.failed",
             "Nearby place lookup failed",
-            { token: listing.token, error: error.message },
+            market ? { requestId } : { token: listing.token, error: error.message },
           );
+          if (error.code === "invalid-coordinates") return sendJson(response, 400, { error: "invalid-coordinates" });
           const missingKey = error.code === "missing-api-key";
           return sendJson(response, missingKey ? 503 : 502, {
             error: missingKey
@@ -2481,36 +2565,7 @@ export function createAnalyticsServer({
         return sendJson(response, 200, schema);
       }
 
-      const isDashboardRoute = dashboardRoute(url.pathname);
-      if (request.method === "GET" && isDashboardRoute) {
-        const sent = await sendStatic(
-          response,
-          new URL("../../public/index.html", import.meta.url),
-          STATIC_TYPES[".html"],
-        );
-        if (sent) return;
-        return sendJson(response, 503, {
-          error: "dashboard-not-built",
-          message: "Run npm run dashboard:build inside owj-market-analytics.",
-        });
-      }
-
-      if (
-        (request.method === "GET" || request.method === "HEAD") &&
-        PUBLIC_DASHBOARD_FILE.test(url.pathname)
-      ) {
-        const extension = url.pathname.match(/\.[A-Za-z0-9]+$/)?.[0] || "";
-        const sent = await sendStatic(
-          response,
-          new URL(`../../public${url.pathname}`, import.meta.url),
-          STATIC_TYPES[extension] || "application/octet-stream",
-          url.pathname.startsWith("/assets/")
-            ? "public, max-age=31536000, immutable"
-            : "no-cache",
-        );
-        if (sent) return;
-      }
-
+      if (market) return sendJson(response, 404, { error: "not-found" });
       return sendJson(response, 404, {
         error: "not-found",
         method: request.method,
@@ -2549,6 +2604,12 @@ export function createAnalyticsServer({
         ],
       });
     } catch (error) {
+      if (delegated) {
+        const status = error.code === 11000 ? 409 :
+          [400, 401, 403, 404, 409, 413, 415, 429, 502].includes(error.status) ? error.status : 503;
+        logger.warn("market.request.failed", "Internal market request failed", { requestId, path: logPath, status });
+        return sendJson(response, status, { error: error.code === 11000 ? "already-registered" : error.code });
+      }
       if (isCatalogPath(originalPath)) {
         const status = [400, 401, 403, 404, 429, 502].includes(error.status) ? error.status : 503;
         logger.warn("catalog.request.failed", "Catalog request failed", {

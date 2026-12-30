@@ -6,10 +6,8 @@ WORKDIR /app
 # Dependencies and Playwright browsers are inherited from the verified base
 # image. This overlay is valid only when package dependencies are unchanged.
 COPY package.json package-lock.json ./
-COPY public ./public
 COPY schemas ./schemas
 COPY scripts ./scripts
 COPY src ./src
-COPY dashboard/src ./dashboard/src
 COPY kashano ./kashano
 RUN node --check kashano/index.js && node -e "import('./kashano/engine.js')"

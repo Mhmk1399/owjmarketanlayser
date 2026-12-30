@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { describeListingEvidence } from "../src/api/listingEvidence.js";
-import { scoreExplanation } from "../dashboard/src/scoreExplanation.js";
 
 const now = new Date("2026-12-08T12:00:00Z");
 const current = { lifecycle: { status: "active", detailFetchedAt: "2026-12-07T12:00:00Z", lastContentChangedAt: "2026-12-06T12:00:00Z", lastConfirmedRunId: "run-1" }, lastSeenAt: "2026-12-08T11:00:00Z", quality: { outcome: "scoring-ready" } };
@@ -40,9 +39,9 @@ test("missing score, score evidence and history-only files cannot appear as an a
   assert.equal(describeListingEvidence(current, { recommendation: null, confidence: 80, generatedAt: now }, null, now).score.status, "insufficient-data");
 });
 
-test("score explanations are localized and limited to short evidence items", () => {
+test("score explanations preserve the primary reason and are limited to short evidence items", () => {
   const reason = "Nearby comparable evidence is limited.";
   const result = describeListingEvidence(current, { recommendation: 80, confidence: 68, generatedAt: now, snapshot: { explanations: [reason, "second", "third"] } }, null, now);
   assert.equal(result.score.explanations.length, 2);
-  assert.equal(scoreExplanation(result.score.explanations[0]), "تعداد یا کیفیت فایل‌های مشابه نزدیک محدود است.");
+  assert.equal(result.score.explanations[0], reason);
 });

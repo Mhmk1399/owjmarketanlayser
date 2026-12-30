@@ -1,13 +1,24 @@
 # Kashano production integration checklist
 
+## OwjAmlak dashboard checkpoint
+
+The six role-filtered poster tabs are in Web under **آگهی و فایل املاک**. See [the API guide](ANALYTICS_MARKET_API_V1.md) and Web's `docs/platform/POSTER_DASHBOARD.md` for local checks. The old Vite service is retired. The entries below retain the original rollout history.
+
+- [x] Connect the mixed pool, map, scoring workshop, binder, active files and published website posters to Web.
+- [x] Share editable fields and synchronize submitted inspections with their linked files.
+- [ ] Check the shared stack with real local accounts and representative records.
+- [ ] Complete the production rehearsal and worker monitoring checks in [the release guide](KASHANO_RELEASE.md).
+
 ## Phase 3 · Combined catalog and personal buyer matches
 
 Implementation is ready for local acceptance. The original review below is a planning record. Use [the worker guide](../../kashano/README.md) for current operating instructions.
 
-- [x] Use the authenticated `/api/catalog` API to page and filter both collections. Show normalized, saved Kashano records in the current feed. Keep queued summaries, failed mappings and private details on the superadmin inspection page.
-- [x] Show source badges and links, **کیفیت داده**, **وضعیت شماره‌های منبع** and **آگهی‌های کاشانو** only to Web superadmins. Use neutral references and same-origin images in other catalog sessions.
+- [x] Use the authenticated `/api/catalog` API to page and filter both collections. Require a saved phone and an active model score before pagination, facets and reports. Include saved Kashano records from the current feed. Use [score preparation](KASHANO_SCORE_PREPARATION.md) for older imports. Keep queued summaries, failed mappings and private details on the superadmin inspection page.
+- [x] Show source badges, **کیفیت داده**, **وضعیت شماره‌های منبع** and **آگهی‌های کاشانو** only to Web superadmins. Use neutral references and same-origin images in other catalog sessions.
 - [x] Replace **کاوش مناطق** with the catalog map. The 22 municipal district counts use the same search, price, category and other filters as the results. A neighborhood may belong to two districts. Unmapped listings remain visible in the full pool.
-- [x] Replace **تطبیق تقاضا** with **خریداران من برای این ملک** at the bottom of the listing detail. Owj compares property facts with the current consultant’s active central CRM cases. Select the best requirement per customer, require at least 70% compatibility and 70% evidence, and show up to 20 results from up to 1,000 active requirements. This comparison runs on demand and is independent of price scoring and notifications.
+- [x] Replace **تطبیق تقاضا** with **خریداران من برای این ملک** at the bottom of the listing detail. Owj compares property facts with active central CRM cases in the current user’s scope. Consultants see their assignments, managers see their reporting branch and superadmins see all central cases. Select the best requirement per customer, require at least 70% compatibility and 70% evidence, and show up to 20 results from up to 1,000 active requirements. This comparison runs on demand and is independent of price scoring and notifications.
+- [x] Add district comparisons and aggregate reports, active file counts, permanent labels beside property icons, and team-scoped scoring scenarios with required and preferred conditions.
+- [x] Use the [manual Divar SIM pool](DIVAR_CONNECTION.md) for scored, personal Divar listings. Verify each SIM daily and count each lookup against its nine-attempt limit.
 - [ ] Verify on the local Owj stack with a consultant, a second consultant and a superadmin. Confirm different buyer lists, source visibility, pricing in toman, district 14 filtering, saved references, thumbnails and older Divar links. Use the same Web and Analytics revisions together.
 - [ ] Continue with Web binder media, refresh and publication tests, then Chat delivery, scoring eligibility, monitoring and staged production rollout. Apply the same source visibility rule to downstream messages, exports and notifications.
 

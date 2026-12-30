@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculatePropertyScore, calculateScenario, DEFAULT_SCORING_CONFIG, LEGACY_SCORING_CONFIG } from "../dashboard/src/scoringWorkshopModel.js";
+import { calculatePropertyScore, calculateScenario, DEFAULT_SCORING_CONFIG, LEGACY_SCORING_CONFIG } from "../src/scoring/scoringWorkshopModel.js";
 
 const listings = [
   { token: "a", rank: 1, scores: { modelValue: 90, nearbyValue: 80, localPosition: 70, confidence: 60, risk: 20, recommendation: 57, band: "promising" } },

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { catalogPhoto, catalogPhotoUrl, parseCatalogRequest, staffListing, staffScoreDetail } from "../src/api/staffCatalog.js";
+import { rasterType, catalogPhoto, catalogPhotoUrl, parseCatalogRequest, staffListing, staffScoreDetail } from "../src/api/staffCatalog.js";
 import { classifyAnalyticsRequest } from "../src/security/authorization.js";
 import { WebIdentityClient } from "../src/security/webIdentityClient.js";
 import { defaultAreas } from "../kashano/feed.js";
@@ -45,12 +45,13 @@ test("staff projection hides provenance and only removes branding from Persian p
   assert.doesNotMatch(JSON.stringify(clean), /divar|kashano|provider|sensitive|https:/i);
   assert.equal(staffListing(row, { admin: true }).source.provider, "divar");
   const detail = { listing: { token: "A", url: row.url, source: { qualityScore: 80 },
-    evidence: { highestNearbyUrl: row.url, comparables: [{ token: "B", url: row.url }] } } };
+    evidence: { highestNearbyUrl: row.url, comparables: [{ token: "B", url: row.url },
+      { token: "kashano_private-id", reason: "DIVAR_AUTH", images: ["https://s100.divarcdn.com/private.jpg"] }] } } };
   const score = staffScoreDetail(detail, id);
   assert.equal(score.listing.token, id);
   assert.equal(score.listing.source.qualityScore, 80);
   assert.equal(score.listing.evidence.comparables[0].token, "B");
-  assert.doesNotMatch(JSON.stringify(score), /divar/);
+  assert.doesNotMatch(JSON.stringify(score), /divar|kashano|private/i);
   assert.equal(detail.listing.token, "A");
 });
 
@@ -82,6 +83,7 @@ test("only stored HTTPS image locations on the correct host can supply a catalog
 });
 
 test("customer match contract keeps its small allowlist in both directions", async () => {
+  let scope = "own", consultant = "مشاور نمونه";
   const match = { id: "b".repeat(24), score: 80, evidencePercent: 90, name: "نمونه", reasons: ["آسانسور"] };
   const client = new WebIdentityClient({
     exchangeUrl: "https://owj.test/api/internal/v1/analytics/exchange", serviceToken: "fixture", statusUrl: "https://owj.test/status",
@@ -89,13 +91,40 @@ test("customer match contract keeps its small allowlist in both directions", asy
       assert.equal(url, "https://owj.test/api/internal/v1/analytics/customer-matches");
       assert.deepEqual(JSON.parse(opts.body).listing.amenities, { pool: true, elevator: false });
       assert.doesNotMatch(opts.body, /token|owner|phone|source|private/i);
-      return Response.json({ version: 1, matches: [{ ...match, phone: "private" }], truncated: false });
+      return Response.json({ version: 1, scope, matches: [{ ...match, consultant, phone: "private" }], truncated: false });
     },
   });
   const request = { subject: "a".repeat(24), listing: {
     token: "private", contact: { phone: "private" }, amenities: { pool: true, elevator: false, owner: "private" },
   } };
   assert.deepEqual((await client.customerMatches(request)).matches, [match]);
+  scope = "team";
+  assert.deepEqual((await client.customerMatches(request)).matches, [{ ...match, consultant }]);
+  scope = "invalid";
+  await assert.rejects(client.customerMatches(request), { code: "invalid-customer-matches" });
+  scope = "all";
+  consultant = { phone: "private" };
+  await assert.rejects(client.customerMatches(request), { code: "invalid-customer-matches" });
+  consultant = null;
   match.score = 123;
   await assert.rejects(client.customerMatches(request), { code: "invalid-customer-matches" });
+});
+
+test("Kashano binary downloads require a recognized raster signature", () => {
+  for (const [prefix, mime] of [["ffd8ffe0", "jpeg"], ["89504e470d0a1a0a", "png"],
+    ["524946460000000057454250", "webp"], ["000000206674797061766966", "avif"]]) {
+    assert.equal(rasterType(Buffer.from(prefix.padEnd(32, "0"), "hex")), "image/" + mime);
+  }
+  for (const contents of ["", "<svg></svg>", "<html>missing</html>", "not a JPEG file"]) {
+    assert.equal(rasterType(Buffer.from(contents)), null);
+  }
+});
+
+test("Kashano file endpoint retains only a flat image filename", () => {
+  const base = "https://www.kashano.ir/api/files?path=";
+  assert.equal(catalogPhotoUrl(base + "photo-1.jpeg&other=test", true).href, base + "photo-1.jpeg");
+  for (const unsafe of ["../private.jpeg", "a%2fb.jpeg", "file.svg", "https://another.test/image.png"]) {
+    assert.equal(catalogPhotoUrl(base + unsafe, true), null);
+  }
+  assert.equal(catalogPhotoUrl(base.replace("files", "other") + "photo.jpeg", true), null);
 });

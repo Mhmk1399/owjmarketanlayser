@@ -10,6 +10,16 @@ test("distanceMeters returns a stable geodesic distance", () => {
   assert.equal(distanceMeters({ latitude: 35.7, longitude: 51.4 }, { latitude: 35.701, longitude: 51.4 }), 111);
 });
 
+test("missing and placeholder map points never trigger Neshan requests", async () => {
+  let requests = 0;
+  for (const [latitude, longitude] of [[null, 50], [35, ""], [" ", 50], [false, 50], [0, 0], [91, 50]]) {
+    await assert.rejects(fetchNearbyPlaces({
+      latitude, longitude, apiKey: "test", fetchImpl: async () => { requests++; },
+    }), { code: "invalid-coordinates" });
+  }
+  assert.equal(requests, 0);
+});
+
 test("pedestrian routing follows Neshan v4 and returns only safe route metadata", async () => {
   let request;
   const fetchImpl = async (url, options) => {
@@ -40,8 +50,10 @@ test("pedestrian routing follows Neshan v4 and returns only safe route metadata"
 
 test("nearby lookup uses typed transport layers, adds walking routes, and keeps an explicit allowlist", async () => {
   const calls = [];
-  const fetchImpl = async (url) => {
+  const deadlines = new Set();
+  const fetchImpl = async (url, { signal }) => {
     calls.push(url);
+    deadlines.add(signal);
     if (url.pathname === "/v1/nearby") {
       const layer = url.searchParams.get("layer");
       return {
@@ -66,6 +78,8 @@ test("nearby lookup uses typed transport layers, adds walking routes, and keeps 
   assert.deepEqual(calls.filter((url) => url.pathname === "/v1/nearby")
     .map((url) => url.searchParams.get("layer")).sort(), ["bus_station", "metro_entrance"]);
   assert.equal(calls.filter((url) => url.pathname === "/v4/direction").length, 2);
+  assert.equal(deadlines.size, 1);
+  assert.ok([...deadlines][0] instanceof AbortSignal);
   assert.deepEqual(Object.keys(places[0]).sort(), [
     "address", "category", "coordinates", "distanceMeters", "fetchedAt", "layer",
     "nearbyDistanceMeters", "nearbyDurationSeconds", "poiHash", "routeDistanceMeters",

@@ -273,15 +273,10 @@ export const listingSchema = new Schema(
       ),
       required: true,
     },
-    contactPhone: {
-      type: String,
-      default: null,
-      index: true,
-    },
-    contactFetchedAt: {
-      type: Date,
-      default: null,
-    },
+    contactPhone: { type: String, select: false, index: true },
+    contactFetchedAt: { type: Date, select: false },
+    contactRetryAt: { type: Date, select: false },
+    contactLeaseId: { type: String, select: false },
     media: {
       type: new Schema(
         {

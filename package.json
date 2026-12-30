@@ -2,7 +2,7 @@
   "name": "owj-market-analytics",
   "version": "0.1.0",
   "private": true,
-  "description": "Public-only live market analytics for Owj real-estate listings",
+  "description": "Owj private market API, listing collectors and scoring workers",
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
@@ -15,17 +15,20 @@
     "kashano:preview": "node kashano/index.js preview",
     "kashano:status": "node kashano/index.js status",
     "kashano:detail": "node kashano/index.js detail",
+    "kashano:prepare-scores": "node kashano/index.js prepare-scores",
     "kashano:coverage": "node kashano/index.js coverage",
-    "test:kashano": "node --test test/kashano.test.js",
+    "test:kashano": "node --test test/kashano.test.js test/kashanoPrepareScores.test.js",
     "test:kashano:mongo": "node --test test/kashano.mongo.mjs",
+    "test:market-api": "node --import ./test/offline.mjs --test test/marketDelegation.test.js test/marketRoutes.test.js test/staffCatalog.test.js test/catalogHistory.test.js test/kashanoStatus.test.js test/dashboardBoundary.test.js",
+    "check:market:docker": "docker compose -p owj-sprint2-integration --env-file ../owjamlak/.env -f ../owjamlak/integration/compose.yaml -f ../owjamlak/integration/dev.compose.yaml exec -T web node --input-type=module < scripts/check-market-api.mjs",
     "migrate:listing-sources": "node scripts/migrate-listing-sources.js",
     "start:scorer": "node src/scorerProcess.js",
     "dev": "node --watch src/index.js",
     "dev:owj": "bash ../owjamlak/integration/scripts/dev.sh up && npm run logs:owj",
-    "logs:owj": "bash ../owjamlak/integration/scripts/dev.sh logs analytics analytics-ui web",
+    "dev:stop": "bash ../owjamlak/integration/scripts/dev.sh stop",
+    "logs:owj": "bash ../owjamlak/integration/scripts/dev.sh logs analytics web",
+    "logs:market": "bash ../owjamlak/integration/scripts/dev.sh logs analytics analytics-kashano analytics-crawler analytics-scorer",
     "dev:mongodb": "node --watch scripts/dev-mongodb.js",
-    "dashboard:dev": "vite --config dashboard/vite.config.js",
-    "dashboard:build": "vite build --config dashboard/vite.config.js",
     "score": "node scripts/score-listings.js",
     "reclassify:quality": "node scripts/reclassify-listing-quality.js",
     "reclassify:advertisers": "node scripts/reclassify-advertisers.js",
@@ -53,21 +56,15 @@
     "db:plan": "node scripts/init-analytics-database.js",
     "db:init": "node scripts/init-analytics-database.js --apply",
     "db:seed:synthetic": "node scripts/seed-analytics-synthetic.js",
-    "build": "npm run dashboard:build",
-    "test": "node --import ./test/offline.mjs --test test/*.test.js"
+    "build": "node --check src/apiProcess.js && node --check src/crawlerProcess.js && node --check src/scorerProcess.js && node --check kashano/index.js && node -e \"import('./src/api/server.js')\"",
+    "test": "node --import ./test/offline.mjs --test test/*.test.js",
+    "kashano:health": "node kashano/health.js"
   },
   "dependencies": {
-    "@neshan-maps-platform/maplibre-sdk": "^6.16.0",
     "dotenv": "^17.4.2",
     "mongoose": "^9.11.4",
     "openai": "^7.50.0",
     "playwright": "^1.62.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
     "undici": "^8.14.1"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^6.0.5",
-    "vite": "^8.2.1"
   }
 }

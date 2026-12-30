@@ -89,6 +89,16 @@ Do not add the Nginx route until the API health check passes. Add the API to a
 dedicated authenticated subdomain where possible; do not route crawler or
 scorer health/control ports through Nginx.
 
+## OwjAmlak market API
+
+Keep the [delegated market API](docs/platform/ANALYTICS_MARKET_API_V1.md) on the private Web network. In the public Analytics server block, deny internal paths before proxying other requests.
+
+```nginx
+location ^~ /internal/ { return 404; }
+```
+
+Set the private Web exchange and status URLs and the reverse service credential in the API-only environment file. Keep `ANALYTICS_API_ONLY=false` until the Web pages, callbacks and remaining browser actions are ready. Verify the public edge returns 404 for `/internal/v1/market/catalog`.
+
 ## Kashano
 
 Deploy the matching Owj Web revision first. It provides the internal

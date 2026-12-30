@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ScoringScenario } from "../src/models/scoringScenario.js";
 import {
   calculateSavedScenario,
   normalizeScenarioConfig,
   scenarioDocument,
 } from "../src/scoring/scenarioService.js";
-import { DEFAULT_SCORING_CONFIG } from "../dashboard/src/scoringWorkshopModel.js";
+import { DEFAULT_SCORING_CONFIG } from "../src/scoring/scoringWorkshopModel.js";
 import { createAnalyticsServer } from "../src/api/server.js";
 import { buildScoreDetail, buildScoringWorkshop } from "../src/api/scoringViews.js";
 import { MongoMarketStore } from "../src/storage/mongoMarketStore.js";
@@ -55,6 +58,25 @@ test("scenario validation reports bad names, malformed numbers and unpersistable
 });
 
 const logger = { info() {}, warn() {}, error() {} };
+
+test("an empty Mongo score set cannot resurrect a retired file snapshot", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "owj-retired-scores-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const scoredListings = join(dir, "scores.json");
+  await writeFile(scoredListings, JSON.stringify(scoredDocument));
+  const server = createAnalyticsServer({
+    store: { latestScoredListings: async () => ({ model: null, listings: [] }) },
+    config: { paths: { scoredListings }, security: { analystToken: "reader" } },
+    logger, identityAdapter: { enabled: false },
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch("http://127.0.0.1:" + server.address().port + "/score-details/a", {
+    headers: { authorization: "Bearer reader" },
+  });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error, "scores-not-generated");
+});
 const findResult = (value) => ({
   maxTimeMS() { return this; }, select() { return this; }, sort() { return this; },
   allowDiskUse() { return this; }, lean: async () => value,

@@ -93,10 +93,13 @@ export class WebIdentityClient {
     }, requestId));
   }
 
-  async status({ subject, authorizationEstablishedAt, requestId }) {
-    return assertIdentityResponse(await this.request(this.statusUrl, {
-      version: 1, subject, authorizationEstablishedAt,
-    }, requestId));
+  async status({ subject, authorizationEstablishedAt, requestId, scenarioScope }) {
+    const response = await this.request(this.statusUrl, {
+      version: 1, subject, authorizationEstablishedAt, ...(scenarioScope && { scenarioScope }),
+    }, requestId, { allowedStatuses: [401, 403, 404, 410] });
+    const verified = assertIdentityResponse(response);
+    if (scenarioScope && Array.isArray(response.scenarioMembers)) verified.scenarioMembers = response.scenarioMembers;
+    return verified;
   }
 
   async customerMatches({ subject, authorizationEstablishedAt, listing, requestId }) {
@@ -117,14 +120,17 @@ export class WebIdentityClient {
     const validPercent = value => Number.isInteger(value) && value >= 0 && value <= 100;
     if (result?.version !== 1 || !Array.isArray(result.matches) || result.matches.length > 20 ||
         typeof result.truncated !== "boolean") throw invalid();
+    const scope = result.scope ?? "own";
+    if (!["own", "team", "all"].includes(scope)) throw invalid();
     const matches = result.matches.map(row => {
       if (!/^[a-f0-9]{24}$/i.test(row?.id) || typeof row.name !== "string" || row.name.length > 256 ||
           !validPercent(row.score) || !validPercent(row.evidencePercent) || !Array.isArray(row.reasons) ||
           row.reasons.some(reason => typeof reason !== "string" || reason.length > 120)) throw invalid();
-      const { id, name, score, evidencePercent, reasons } = row;
-      return { id, name, score, evidencePercent, reasons };
+      const { id, name, score, evidencePercent, reasons, consultant } = row;
+      if (consultant != null && (typeof consultant !== "string" || consultant.length > 120)) throw invalid();
+      return { id, name, score, evidencePercent, reasons, ...(scope !== "own" && { consultant: consultant ?? null }) };
     });
-    return { version: 1, matches, truncated: result.truncated };
+    return { version: 1, scope, matches, truncated: result.truncated };
   }
 
   async pushDevice({ subject, authorizationEstablishedAt, action, endpoint, keys, requestId }) {

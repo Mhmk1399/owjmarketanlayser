@@ -4,7 +4,6 @@ export const DIVAR_ACCOUNTS_PATH = "/api/admin/divar-pool";
 export const KASHANO_CATALOG_PATH = "/api/admin/kashano";
 export const isKashanoPath = path => path === KASHANO_CATALOG_PATH || path.startsWith(KASHANO_CATALOG_PATH + "/");
 export const isCatalogPath = path => path === "/api/catalog" || path.startsWith("/api/catalog/");
-export const SMS_WEBHOOK_PATH = "/api/sms-webhook";
 
 const ROLE_RANK = Object.freeze({ consultant: 1, analyst: 2, administrator: 3 });
 
@@ -40,10 +39,8 @@ const ANALYST_OPERATIONS = [
   ["GET", /^\/listing\/[A-Za-z0-9_-]+$/],
 ];
 
-export const PUBLIC_DASHBOARD_FILE = /^\/(?:market-sw\.js|market\.webmanifest|favicon\.ico|assets\/(?:[A-Za-z0-9_.-]+|owj-market-v1\/[A-Za-z0-9_-]+\.png))$/;
 
 const PUBLIC_OPERATIONS = [
-  ["POST", /^\/api\/sms-webhook$/],
   ["GET", /^\/health$/],
   ["GET", /^\/ready$/],
   ["GET", /^\/(?:map-config|listing-facets)$/],
@@ -54,8 +51,6 @@ const PUBLIC_OPERATIONS = [
   ["GET", /^\/listings$/],
   ["GET", /^\/listings\/[A-Za-z0-9_-]+$/],
   ["GET", /^\/schemas\/(?:public-listing|scoring-ready|scored-listings|buyer-match-request)$/],
-  ["GET", PUBLIC_DASHBOARD_FILE],
-  ["HEAD", PUBLIC_DASHBOARD_FILE],
 ];
 
 function matches(entries, method, pathname) {
@@ -63,9 +58,6 @@ function matches(entries, method, pathname) {
 }
 
 export function classifyAnalyticsRequest(method, pathname, { accept = "" } = {}) {
-  if (pathname === SMS_WEBHOOK_PATH) {
-    return { audience: "public", role: "public" }; // <-- ADD THIS
-  }
   if (pathname === DIVAR_ACCOUNTS_PATH || isKashanoPath(pathname) ||
       pathname === "/data-quality-data" || pathname === "/data-quality") {
     return { audience: "web-admin", role: "administrator", requiredScope: "analytics:admin" };
@@ -180,7 +172,7 @@ export function validateCredentialConfiguration(security = {}, { crawlerControlT
 }
 
 export const AUTHORIZATION_MATRIX = Object.freeze({
-  public: "Public health/readiness, bounded listing reads, facets, schemas, static assets, and capability status",
+  public: "Public health/readiness, bounded listing reads, facets, schemas, and capability status",
   consultant: "Buyer matching and AI voice transformations",
   analyst: "Operational dashboard data, diagnostics, crawl state, history, and scoring analysis",
   operator: "Fresh Web authorization with analytics:operate for crawler, refetch/enrichment, and scenario writes",

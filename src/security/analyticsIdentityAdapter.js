@@ -237,6 +237,34 @@ export class AnalyticsIdentityAdapter {
       expiresAt: new Date(session.expiresAt || session.sessionExpiresAt).toISOString() };
   }
 
+  // Web sends a one-way session reference only for private Divar operations.
+  // Reuse the expiring encrypted record without creating a browser session.
+  async privateContactSession(actor, headers, begin) {
+    const key = headers["x-owj-session-key"];
+    const expiresAt = new Date(headers["x-owj-session-expires-at"]);
+    const issued = Date.parse(actor.authorizationEstablishedAt);
+    if (!/^[a-f0-9]{64}$/.test(key ?? "") || !(expiresAt > new Date()) ||
+        expiresAt.getTime() > issued + 7 * 86400000) {
+      return { ok: false, status: 401, error: "session-expired" };
+    }
+    const digest = this.digest("market-contact:" + actor.principal + ":" + key);
+    if (begin) {
+      const current = await this.repository.getSession(digest);
+      if (!current) {
+        try {
+          await this.repository.createSession({
+            digest, subject: actor.principal, scopes: actor.scopes, expiresAt, accountStatus: "active",
+            authorizationCheckedAt: new Date(), authorizationEstablishedAt: new Date(issued),
+            authorizationCacheMaxAgeSeconds: 0,
+          });
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+        }
+      }
+    }
+    return { ...actor, sessionDigest: digest, session: { expiresAt: expiresAt.toISOString() } };
+  }
+
   async authenticate(request, { requiredScope = "analytics:read", requestId } = {}) {
     if (!this.enabled) return { ok: false, status: 503, error: "identity-provider-not-configured" };
     const raw = cookieValue(request.headers.cookie, SESSION_COOKIE);
@@ -299,6 +327,7 @@ export class AnalyticsIdentityAdapter {
 export function createAnalyticsIdentityAdapter(config) {
   return new AnalyticsIdentityAdapter({
     ...config.identity,
+    enabled: !config.apiOnly && config.identity?.enabled,
     mongo: Boolean(config.mongoUri),
     allowedRedirectUris: config.identity?.allowedRedirectUris,
     web: {

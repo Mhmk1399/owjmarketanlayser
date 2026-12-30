@@ -1,7 +1,6 @@
 # Analytics Authorization Contract V1
 
-**Status (updated 2026-11-22):** Web-backed Analytics session adapter implemented and mock-tested; real federation remains disabled/blocked until Web implements the matching proposed exchange/status fixtures. Temporary bearer credentials remain a rollout compatibility path.
-**Authority:** Owj Web remains the only canonical human identity authority. Analytics does not register users or store passwords; it may issue only restricted opaque application sessions referring to a verified Web subject.
+Owj Web is the authority for human identities. Analytics uses Web-backed sessions for the standalone dashboard and [delegated requests](ANALYTICS_MARKET_API_V1.md) for the UI migration. Temporary human bearer credentials remain a compatibility option.
 
 ## Sprint 3 identity path
 
@@ -18,7 +17,7 @@ Temporary credentials are scoped and distinct:
 | `ANALYTICS_CONSULTANT_TOKEN` | Temporary consultant client | Buyer matching and AI voice transformations |
 | `ANALYTICS_ANALYST_TOKEN` | Temporary analyst client | Consultant access plus operational/scoring/crawl read operations and dashboard pages |
 | `ANALYTICS_OPERATOR_TOKEN` | Temporary administrator client | Analyst access plus crawl, refetch, enrichment, model lifecycle, and scenario mutations |
-| `ANALYTICS_WEB_SERVICE_TOKEN` | Owj Web service | `/internal/v1/*` market-read contracts only |
+| `ANALYTICS_WEB_SERVICE_TOKEN` | Owj Web service | Existing internal service contracts and authentication of Web on delegated routes |
 | `ANALYTICS_CRAWLER_CONTROL_TOKEN` | API-to-crawler service | Crawler control port only; never valid for Web or main API authorization |
 
 All configured credentials must contain at least 32 characters and must be distinct. Missing human credentials return `503 operator-auth-not-configured`; missing Web service authentication returns `503 service-auth-not-configured`; invalid credentials return `401`; a valid but under-scoped human token returns `403`.
@@ -34,6 +33,7 @@ All configured credentials must contain at least 32 characters and must be disti
 | Operator operations | crawl initiation, area jobs, listing refetch, nearby enrichment, scenario create/update | Legacy administrator token or fresh `analytics:operate` Web scope |
 | Administrator operations | model promote/rollback and unknown mutations | Legacy administrator token or fresh `analytics:admin` Web scope |
 | Internal service | `GET /internal/v1/listings`, `GET /internal/v1/listings/:token`, `GET /internal/v1/listings/:token/valuation`, `POST /internal/v1/buyer-matches/search` | Web service token only |
+| Delegated market | [Allowlisted methods and paths](ANALYTICS_MARKET_API_V1.md#routes) under `/internal/v1/market/` | Web service token, acting subject, original session time and current Web authorization |
 | Crawler control | crawler `/health`, `/state`, `/crawl`, area-job and refetch routes on port 4568 | Crawler control token only |
 
 GET is not treated as inherently safe. Operational logs, full dashboard data, model state, scoring analysis, crawl diagnostics, and historical observations are analyst-protected because they are expensive or operationally sensitive.

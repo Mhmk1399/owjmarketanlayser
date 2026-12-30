@@ -13,7 +13,8 @@ x-analytics-api: &analytics-api
     NODE_ENV: development
     ANALYTICS_LOG_TO_FILE: "false"
     ANALYTICS_AUTO_CRAWL: "false"
-    ANALYTICS_WEB_IDENTITY_ENABLED: "true"
+    ANALYTICS_WEB_IDENTITY_ENABLED: "false"
+    ANALYTICS_API_ONLY: "true"
     ANALYTICS_ALLOW_INSECURE_LOCAL_COOKIE: "true"
   networks: [owj_platform]
 
@@ -36,22 +37,6 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
-
-  analytics-dashboard:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.dashboard
-    restart: unless-stopped
-    expose: ["8080"]
-    networks: [owj_platform]
-    mem_limit: 96m
-    cpus: 0.20
-    pids_limit: 80
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
-      interval: 10s
-      timeout: 3s
-      retries: 10
 
   analytics-crawler:
     <<: *analytics-api

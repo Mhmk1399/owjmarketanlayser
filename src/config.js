@@ -24,6 +24,7 @@ function list(value, fallback = []) {
 export const config = {
   serviceRoot,
   processRole: process.env.ANALYTICS_PROCESS_ROLE || "all",
+  apiOnly: bool(process.env.ANALYTICS_API_ONLY, true),
   host: process.env.ANALYTICS_HOST || "127.0.0.1",
   port: integer(process.env.ANALYTICS_PORT, 4567, 1, 65535),
   mongoUri: process.env.MONGODB_URI || null,

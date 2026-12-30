@@ -58,6 +58,7 @@ const listingScoreSchema = new Schema({
   snapshot: { type: Schema.Types.Mixed, required: true },
 }, strictOptions);
 listingScoreSchema.index({ token: 1, generatedAt: -1 });
+listingScoreSchema.index({ token: 1, modelId: 1 }, { name: "catalog_active_token" });
 listingScoreSchema.index({ runId: 1, rank: 1 }, { unique: true });
 listingScoreSchema.index(
   { modelId: 1, rank: 1 },
